@@ -120,12 +120,8 @@ class AllDebridProvider:
             raise AppError("Aucun lien sauvegardé valide sélectionné.")
         await self.post("/v4/user/links/delete", {"links[]": list(dict.fromkeys(urls))})
 
-    async def purge_history(self) -> None:
-        # AllDebrid exposes only a global history purge, not per-link deletion.
-        await self.post("/v4/user/history/delete")
-
-    async def user_links(self, history: bool = False) -> list[dict[str, Any]]:
-        data = await self.request("GET", "/v4/user/history" if history else "/v4/user/links")
+    async def user_links(self) -> list[dict[str, Any]]:
+        data = await self.request("GET", "/v4/user/links")
         return data.get("links") or []
 
     async def unlock(self, link: str) -> dict[str, Any]:

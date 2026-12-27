@@ -84,21 +84,27 @@ class BatchTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(conn.execute("SELECT COUNT(*) FROM storage_favorites").fetchone()[0],1)
             self.assertEqual(conn.execute("SELECT COUNT(*) FROM download_history").fetchone()[0],1)
 
-    async def test_saved_history_dedup_and_partial_failure(self):
-        async def sample(history=False):
-            return [{"link":"https://example.com/a","filename":"a","date":2}] if history else [{"link":"https://example.com/a","filename":"a","date":1},{"link":"https://example.com/b","filename":"b","date":3}]
-        with patch.object(links.alldebrid, "user_links", side_effect=sample):
+    async def test_only_saved_links_deduplicated(self):
+        sample = [
+            {"link":"https://example.com/a","date":1},
+            {"link":"https://example.com/a","filename":"a","date":2,"size":12},
+            {"link":"https://example.com/b","filename":"b","date":3},
+        ]
+        with patch.object(links.alldebrid, "user_links", AsyncMock(return_value=sample)) as listing:
             result = (await self.api("GET", "/api/links")).json()
+            listing.assert_awaited_once_with()
         self.assertEqual(len(result["links"]), 2)
-        self.assertEqual(result["links"][1]["sources"], ["saved", "history"])
-        async def partial(history=False):
-            if history:
-                raise AppError("indisponible")
-            return [{"link":"https://example.com/a","filename":"a"}]
-        with patch.object(links.alldebrid, "user_links", side_effect=partial):
-            result = (await self.api("GET", "/api/links")).json()
-        self.assertEqual(len(result["links"]), 1)
-        self.assertEqual(len(result["warnings"]), 1)
+        self.assertEqual(result["links"][1]["sources"], ["saved"])
+        self.assertEqual(result["links"][1]["filename"], "a")
+        self.assertEqual(result["links"][1]["size"], 12)
+        self.assertEqual(result["warnings"], [])
+
+    async def test_saved_listing_failure_is_reported(self):
+        with patch.object(links.alldebrid, "user_links", AsyncMock(side_effect=AppError("indisponible"))) as listing:
+            result = await self.api("GET", "/api/links")
+            listing.assert_awaited_once_with()
+        self.assertEqual(result.status_code, 502)
+        self.assertEqual(result.json()["error"], "indisponible")
 
     async def test_delete_magnets_deduplicates_and_refuses_queued_torrent(self):
         jobs.enqueue_batch("destination",[],["12"])
@@ -136,27 +142,22 @@ class BatchTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([x["id"] for x in result["failed"]],["13","14"])
         self.assertEqual(delete.await_count,2)
 
-    async def test_delete_saved_links_deduplicates_and_never_purges_history(self):
+    async def test_delete_saved_links_deduplicates(self):
         url="https://example.com/a"
-        with patch.object(links.alldebrid,"delete_saved_links",AsyncMock()) as delete, patch.object(links.alldebrid,"purge_history",AsyncMock()) as purge:
+        with patch.object(links.alldebrid,"delete_saved_links",AsyncMock()) as delete:
             res=await self.api("POST","/api/links/delete-batch",json={"links":[url,url]})
             self.assertEqual(res.json()["deleted"],[url])
             delete.assert_awaited_once_with([url])
-            purge.assert_not_awaited()
 
-    async def test_empty_saved_deletion_refused_and_history_requires_explicit_confirmation(self):
-        with patch.object(links.alldebrid,"delete_saved_links",AsyncMock()) as delete, patch.object(links.alldebrid,"purge_history",AsyncMock()) as purge:
+    async def test_empty_saved_deletion_refused_and_history_purge_removed(self):
+        with patch.object(links.alldebrid,"delete_saved_links",AsyncMock()) as delete:
             for body in ({"links":[]},{"links":[""]},{"links":["  "]}):
                 res=await self.api("POST","/api/links/delete-batch",json=body)
                 self.assertGreaterEqual(res.status_code,400)
-            delete.assert_not_awaited()
-            for body in ({},{"confirm_all":False}):
-                res=await self.api("POST","/api/links/history/purge",json=body)
-                self.assertGreaterEqual(res.status_code,400)
-            purge.assert_not_awaited()
             res=await self.api("POST","/api/links/history/purge",json={"confirm_all":True})
-            self.assertEqual(res.status_code,200)
-            purge.assert_awaited_once()
+            self.assertEqual(res.status_code,404)
+            delete.assert_not_awaited()
+        self.assertFalse(hasattr(links.alldebrid,"purge_history"))
 
     async def test_provider_delete_methods_use_exact_documented_form_parameters(self):
         from urllib.parse import parse_qs
@@ -172,13 +173,11 @@ class BatchTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(provider,"_headers",return_value={"Authorization":"Bearer test"}):
             await provider.delete_magnet("42")
             await provider.delete_saved_links(["https://example.com/a","https://example.com/b"])
-            await provider.purge_history()
             with self.assertRaises(AppError):
                 await provider.delete_saved_links([])
         self.assertEqual(calls,[
             ("POST","/v4/magnet/delete",{"id":["42"]}),
             ("POST","/v4/user/links/delete",{"links[]":["https://example.com/a","https://example.com/b"]}),
-            ("POST","/v4/user/history/delete",{}),
         ])
         self.assertIsNone(provider._magnet_cache)
         self.assertEqual(provider._magnet_until,0)
@@ -265,9 +264,7 @@ class BatchTests(unittest.IsolatedAsyncioTestCase):
             post.assert_any_await("/v4/link/delayed", {"id":123})
         with patch.object(provider, "request", AsyncMock(return_value={"links":[]})) as request:
             await provider.user_links()
-            await provider.user_links(history=True)
-            request.assert_any_await("GET", "/v4/user/links")
-            request.assert_any_await("GET", "/v4/user/history")
+            request.assert_awaited_once_with("GET", "/v4/user/links")
 
     def test_symlink_deletion_and_safe_names(self):
         target = self.root / "destination" / "file.txt"

@@ -119,9 +119,6 @@ nav button.active{box-shadow:inset 3px 0 var(--accent)}
 .selection-count{font-size:13px;color:var(--muted);font-weight:600;white-space:nowrap}
 .clear-selection{padding:8px 10px}
 .selection-toolbar input[type="search"]{min-width:180px;flex:1}
-.source-tabs{display:flex;gap:3px;padding:3px;background:var(--bg);border:1px solid var(--border);border-radius:11px}
-.source-tabs button{font-size:12px;padding:8px 10px;color:var(--muted);background:transparent}
-.source-tabs button.active{background:var(--panel2);color:var(--text)}
 .selection-list{display:flex;flex-direction:column;gap:8px}
 .torrent-item,.link-row{background:var(--panel);border:1px solid var(--border);border-radius:12px;overflow:hidden}
 .torrent-item.is-selected,.link-row.is-selected{border-color:rgba(244,123,63,.65)}
@@ -163,14 +160,13 @@ nav button.active{box-shadow:inset 3px 0 var(--accent)}
 .explorer-actions{padding:8px 12px;background:transparent;border:0;margin-bottom:6px}
 .percent{font-size:13px;color:var(--muted);min-width:36px;text-align:right}
 .toast{max-width:min(500px,calc(100vw - 44px));overflow-wrap:anywhere}
-@media(max-width:1000px){.selection-toolbar{flex-wrap:wrap}.selection-toolbar .source-tabs{order:6}.selection-toolbar input[type="search"]{order:7}}
+@media(max-width:1000px){.selection-toolbar{flex-wrap:wrap}.selection-toolbar input[type="search"]{order:7}}
 @media(max-width:760px){
   .sidebar nav button span{display:inline}
   .sidebar nav button{white-space:nowrap;align-items:center;padding:9px 10px;font-size:12px;gap:5px}
   .sidebar .nav-icon{width:16px}
   .selection-toolbar{position:static;gap:8px}
   .selection-toolbar #batch-download{min-width:120px}
-  .selection-toolbar .source-tabs{width:100%;justify-content:space-between}
   .selection-toolbar input[type="search"]{width:100%}
   .torrent-row{gap:7px;padding:11px 9px;flex-wrap:wrap}
   .torrent-row .item-symbol{display:none}

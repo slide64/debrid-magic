@@ -32,8 +32,8 @@ test("checkbox parent and folder select all descendants; partial batch keeps fil
 test("link selection is independent of filtering and empty filenames are delegated to backend", () => {
   const result = evaluate(`(() => {
     state.route="links";
-    state.links=[{link:"https://example.com/a",sources:["saved"],filename:"A"},{link:"https://example.com/b",sources:["history"],filename:""}];
-    state.linkSource="history";
+    state.links=[{link:"https://example.com/a",sources:["saved"],filename:"A"},{link:"https://example.com/b",sources:["saved"],filename:""}];
+    state.linkFilter="A";
     state.linkSelection=new Set(state.links.map(l=>l.link));
     return JSON.stringify({visible:state.links.filter(linkMatch).length,batch:selectionBatch()});
   })()`);
@@ -367,18 +367,16 @@ test("only whole visible torrent selection can be deleted, including non-ready t
   assert.deepEqual(data.download,["1","4"]);
   assert.match(data.failedHtml,/data-check-torrent="2"\s*>/);
 });
-test("saved deletion never treats history-only links or the history view as bookmarks", () => {
+test("saved deletion is limited to visible selected links", () => {
   const result=evaluate(`(() => {
-    state.route="links";state.linkFilter="";state.linkSource="all";
-    state.links=[{link:"a",sources:["saved"]},{link:"b",sources:["history"]},{link:"c",sources:["saved","history"]}];
-    state.linkSelection=new Set(["a","b","c"]);
-    const all=selectedSavedDeletes().map(link=>link.link);
-    state.linkSource="history";
-    return JSON.stringify({all,history:selectedSavedDeletes()});
+    state.route="links";state.linkFilter="visible";
+    state.links=[{link:"a",filename:"visible a",sources:["saved"]},{link:"b",filename:"hidden b",sources:["saved"]},{link:"c",filename:"visible c",sources:["saved"]}];
+    state.linkSelection=new Set(["a","b"]);
+    return JSON.stringify(selectedSavedDeletes().map(link=>link.link));
   })()`);
-  assert.deepEqual(JSON.parse(result),{all:["a","c"],history:[]});
+  assert.deepEqual(JSON.parse(result),["a"]);
 });
-test("remote link deletion calls only the saved links endpoint and preserves the history entry", async () => {
+test("remote link deletion removes the deleted saved link from the list", async () => {
   const {ctx}=pickerContext([]);
   let requests=[];
   ctx.fetch=async (url,options)=>{
@@ -386,31 +384,32 @@ test("remote link deletion calls only the saved links endpoint and preserves the
     return {ok:true,json:async()=>({ok:true,deleted:["https://example.com/a"]})};
   };
   const result=await vm.runInContext(`(async()=>{
-    state.route="links";state.scope={controller:new AbortController()};state.linkSource="all";
-    state.links=[{link:"https://example.com/a",sources:["saved","history"]},{link:"https://example.com/b",sources:["history"]}];
-    state.linkSelection=new Set(state.links.map(link=>link.link));
+    state.route="links";state.scope={controller:new AbortController()};
+    state.links=[{link:"https://example.com/a",sources:["saved"]},{link:"https://example.com/b",sources:["saved"]}];
+    state.linkSelection=new Set(["https://example.com/a"]);
     askConfirm=async()=>true;updateSelection=()=>{};renderLinks=()=>{};toast=()=>{};navigate=()=>{};
     await deleteRemoteSelection();
     return JSON.stringify(state.links);
   })()`,ctx);
   assert.deepEqual(requests,[{url:"/api/links/delete-batch",body:{links:["https://example.com/a"]}}]);
-  assert.deepEqual(JSON.parse(result),[{link:"https://example.com/a",sources:["history"]},{link:"https://example.com/b",sources:["history"]}]);
+  assert.deepEqual(JSON.parse(result),[{link:"https://example.com/b",sources:["saved"]}]);
 });
-test("history purge requires its own confirmation and preserves saved links", async () => {
+test("link list has no history tabs or purge button and ignores old history-only entries", async () => {
   const {ctx}=pickerContext([]);
-  let requests=[];
-  ctx.fetch=async (url,options)=>{
-    requests.push({url,body:JSON.parse(options.body)});
-    return {ok:true,json:async()=>({ok:true})};
+  const requests=[];
+  ctx.fetch=async url=>{
+    requests.push(url);
+    return {ok:true,json:async()=>({ok:true,links:[{link:"a",sources:["saved","history"]},{link:"b",sources:["history"]},{link:"c",sources:["saved"]}]})};
   };
   const result=await vm.runInContext(`(async()=>{
-    state.route="links";state.scope={controller:new AbortController()};state.linkSource="history";
-    state.links=[{link:"a",sources:["saved","history"]},{link:"b",sources:["history"]}];
-    state.linkSelection=new Set(["b"]);updateSelection=()=>{};toast=()=>{};navigate=()=>{};
-    askConfirm=async()=>false;await purgeRemoteHistory();
-    askConfirm=async()=>true;await purgeRemoteHistory();
-    return JSON.stringify(state.links);
+    state.route="links";state.scope={controller:new AbortController()};
+    setHeader=()=>{};loading=()=>{};renderLinks=()=>{};toast=()=>{};errorView=error=>{throw error;};
+    await links(state.scope,true);
+    return JSON.stringify({links:state.links.map(link=>link.link),toolbar:selectionToolbar("links","")});
   })()`,ctx);
-  assert.deepEqual(requests,[{url:"/api/links/history/purge",body:{confirm_all:true}}]);
-  assert.deepEqual(JSON.parse(result),[{link:"a",sources:["saved"]}]);
+  const data=JSON.parse(result);
+  assert.deepEqual(requests,["/api/links"]);
+  assert.deepEqual(data.links,["a","c"]);
+  assert.doesNotMatch(data.toolbar,/historique|history|source-tabs/i);
+  assert.match(data.toolbar,/id="batch-delete"/);
 });

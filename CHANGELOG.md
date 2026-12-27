@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.11
+
+- Menu Liens débridés simplifié : uniquement les liens sauvegardés, avec téléchargement et suppression par lots.
+- Suppression de la consultation et de la purge de l’historique AllDebrid, sans effacer les données distantes ni l’historique local des téléchargements.
+
 ## 0.5.10
 
 - Suppression individuelle ou groupée des torrents AllDebrid, y compris les torrents non prêts, avec protection des préparations identifiables.

@@ -12,7 +12,7 @@ const state = {
   selectionAnchor: null, downloadSelection: new Set(), downloadItems: new Map(), downloadBusy: false,
   movePaths: null, moveMode: "move", movePath: "", moveValid: false, moveRequest: null, moveFolderReady: false, moveCreating: null, moveJob: null, movePolling: false, moveDismissed: null,
   torrents: new Map(), torrentAt: 0, torrentFilter: "",
-  links: [], linkAt: 0, linkSelection: new Set(), linkFilter: "", linkSource: "all", linkWarnings: [],
+  links: [], linkAt: 0, linkSelection: new Set(), linkFilter: "",
   dashboard: null, dashboardAt: 0, toastTimer: null,
 };
 
@@ -91,12 +91,10 @@ async function dashboard(scope, force) {
 function selectionToolbar(kind, filter) {
   return `<div class="toolbar selection-toolbar">
     <button id="batch-download" disabled>⇩ Télécharger</button>
-    <button class="danger" id="batch-delete" disabled>${kind === "links" ? "Supprimer les sauvegardés" : "Supprimer"}</button>
-    ${kind === "links" ? '<button class="secondary" id="purge-history" disabled>Vider l’historique</button>' : ""}
+    <button class="danger" id="batch-delete" disabled>Supprimer</button>
     <label class="check-label">${checkBox("Tout sélectionner dans la liste", 'id="select-all"')} Tout cocher</label>
     <span id="selection-count" class="selection-count">0 sélection</span>
     <button class="secondary clear-selection" id="clear-selection" disabled>Effacer</button>
-    ${kind === "links" ? '<div class="source-tabs" aria-label="Source"><button data-source="all">Tous</button><button data-source="saved">Sauvegardés</button><button data-source="history">Historique</button></div>' : ''}
     <input id="selection-search" type="search" placeholder="Rechercher…" value="${esc(filter)}" aria-label="Filtrer la liste">
   </div>`;
 }
@@ -265,27 +263,20 @@ function linkName(link) {
   catch { return "Lien sans nom"; }
 }
 function linkMatch(link) {
-  const source = state.linkSource;
-  return (source === "all" || link.sources.includes(source)) &&
-    (linkName(link) + " " + (link.host || "")).toLowerCase().includes(state.linkFilter.toLowerCase());
+  return (linkName(link) + " " + (link.host || "")).toLowerCase().includes(state.linkFilter.toLowerCase());
 }
 function renderLinks() {
   app.innerHTML = selectionToolbar("links", state.linkFilter) +
-    '<p id="history-hint" class="muted hidden">AllDebrid permet uniquement de vider tout l’historique, pas de supprimer une entrée individuelle.</p>' +
-    (state.linkWarnings.length ? `<div class="notice">${esc(state.linkWarnings.join(" · "))}</div>` : "") +
     `<div id="link-list" class="selection-list">${state.links.map((link, index) =>
       `<article class="link-row torrent-row" data-link-row="${index}" ${linkMatch(link) ? "" : "hidden"}>
         ${checkBox("Sélectionner " + linkName(link), `data-link-index="${index}"`)}
         <span class="item-symbol">↗</span><div class="grow"><strong>${esc(linkName(link))}</strong><div class="meta">${esc(link.host || "—")} · ${dateTime(link.date)}</div></div>
         <span class="item-size">${link.size ? fmt(link.size) : "—"}</span>
-        <span class="badge ${link.sources.includes("saved") ? "ready" : "active"}">${link.sources.includes("saved") ? (link.sources.includes("history") ? "Sauvegardé · Historique" : "Sauvegardé") : "Historique"}</span>
-      </article>`).join("")}</div><div id="list-empty" class="empty hidden">Aucun lien. Les liens sauvegardés et l’historique activé sur AllDebrid apparaîtront ici.</div>`;
+      </article>`).join("")}</div><div id="list-empty" class="empty hidden">Aucun lien sauvegardé trouvé.</div>`;
   applyLinkFilter(); syncLinkChecks();
 }
 function applyLinkFilter() {
   app.querySelectorAll("[data-link-row]").forEach(row => row.hidden = !linkMatch(state.links[Number(row.dataset.linkRow)]));
-  app.querySelectorAll("[data-source]").forEach(button => button.classList.toggle("active", button.dataset.source === state.linkSource));
-  if ($("history-hint")) $("history-hint").classList.toggle("hidden", state.linkSource !== "history");
   $("list-empty").classList.toggle("hidden", state.links.some(linkMatch));
   updateSelection();
 }
@@ -296,16 +287,16 @@ function syncLinkChecks() {
   });
 }
 async function links(scope, force) {
-  setHeader("Liens débridés", "Liens sauvegardés et historique AllDebrid (clic, Ctrl ou Maj).");
+  setHeader("Liens débridés", "Liens sauvegardés sur AllDebrid (clic, Ctrl ou Maj).");
   if (state.linkAt) renderLinks(); else loading();
   if (!force && Date.now() - state.linkAt < 20000) return;
   try {
     const data = await routeApi(scope, "/api/links");
     if (!alive(scope)) return;
-    state.links = (data.links || []).map(item => ({...item, sources: item.sources || []}));
+    state.links = (data.links || []).filter(item => !item.sources || item.sources.includes("saved"));
     const urls = new Set(state.links.map(link => link.link));
     state.linkSelection = new Set([...state.linkSelection].filter(url => urls.has(url)));
-    state.linkWarnings = data.warnings || []; state.linkAt = Date.now(); renderLinks();
+    state.linkAt = Date.now(); renderLinks();
   } catch (error) { if (alive(scope) && !abortError(error)) state.linkAt ? toast(error.message, true) : errorView(error); }
 }
 function selectionBatch() {
@@ -332,10 +323,8 @@ function selectedTorrentDeletes() {
   return [...state.torrents.values()].filter(rec => rec.all && torrentMatch(rec));
 }
 function selectedSavedDeletes() {
-  // In the History tab, "delete saved links" must not affect saved bookmarks.
-  if (state.linkSource === "history") return [];
   return state.links.filter(link => state.linkSelection.has(link.link) &&
-    link.sources.includes("saved") && linkMatch(link));
+    (!link.sources || link.sources.includes("saved")) && linkMatch(link));
 }
 function updateSelection() {
   if (!$("batch-download") || !["magnets", "links"].includes(state.route)) return;
@@ -349,9 +338,8 @@ function updateSelection() {
   if ($("batch-delete")) {
     $("batch-delete").disabled = !deleteCount || state.submitting || state.deletingRemote;
     $("batch-delete").title = torrents ? "Supprimer les torrents entiers sélectionnés et visibles sur AllDebrid" : "Supprimer uniquement les liens sauvegardés sélectionnés et visibles";
-    $("batch-delete").textContent = state.deletingRemote ? "Suppression…" : torrents ? "Supprimer" : "Supprimer les sauvegardés";
+    $("batch-delete").textContent = state.deletingRemote ? "Suppression…" : "Supprimer";
   }
-  if ($("purge-history")) $("purge-history").disabled = state.deletingRemote || state.submitting || !state.links.some(link=>link.sources.includes("history"));
   const selectAll = $("select-all");
   const visible = torrents ? [...state.torrents.values()].filter(torrentMatch) : state.links.filter(linkMatch);
   const checked = torrents ? visible.filter(rec => rec.all).length : visible.filter(link => state.linkSelection.has(link.link)).length;
@@ -367,7 +355,7 @@ async function deleteRemoteSelection() {
   if (!selected.length) return;
   const names = selected.map(item => isTorrent ? item.info.filename || "Torrent" : linkName(item));
   const count = selected.length;
-  const wording = isTorrent ? "Les torrents seront retirés d’AllDebrid. Termine leurs téléchargements avant suppression : des liens encore utilisés pourraient devenir indisponibles." : "Seuls les liens sauvegardés seront supprimés. Les entrées encore présentes dans l’historique restent visibles.";
+  const wording = isTorrent ? "Les torrents seront retirés d’AllDebrid. Termine leurs téléchargements avant suppression : des liens encore utilisés pourraient devenir indisponibles." : "Les liens sauvegardés sélectionnés seront supprimés d’AllDebrid.";
   if (!(await askConfirm("Supprimer " + plural(count,isTorrent ? "torrent" : "lien sauvegardé",isTorrent ? "torrents" : "liens sauvegardés") + " ?", names.slice(0,5).join("\n") + (count > 5 ? "\n… et " + (count-5) + " autres" : "") + "\n\n" + wording + "\nLes fichiers déjà téléchargés ne seront pas supprimés."))) return;
   if (!alive(scope) || state.deletingRemote) return;
   state.deletingRemote = true; updateSelection();
@@ -387,7 +375,7 @@ async function deleteRemoteSelection() {
           for (const id of deleted) state.torrents.delete(id);
           state.torrentAt = 0; state.dashboardAt = 0;
         } else {
-          state.links = state.links.map(link => deleted.has(link.link) ? {...link,sources:link.sources.filter(source=>source!=="saved")} : link).filter(link=>link.sources.length);
+          state.links = state.links.filter(link => !deleted.has(link.link));
           for (const link of deleted) state.linkSelection.delete(link);
           state.linkAt = 0;
         }
@@ -407,24 +395,6 @@ async function deleteRemoteSelection() {
     if (isTorrent) { state.torrentAt = 0; state.dashboardAt = 0; }
     else state.linkAt = 0;
     if (state.route === kind) navigate(kind,true);
-    else updateSelection();
-  }
-}
-async function purgeRemoteHistory() {
-  if (state.deletingRemote || state.submitting || state.route !== "links") return;
-  const scope = state.scope;
-  if (!(await askConfirm("Vider tout l’historique AllDebrid ?", "Tous les liens de l’historique seront effacés, même ceux qui ne sont pas sélectionnés ou affichés. Les liens sauvegardés et les fichiers téléchargés sont conservés."))) return;
-  if (!alive(scope) || state.deletingRemote) return;
-  state.deletingRemote = true; updateSelection();
-  try {
-    await jsonPost("/api/links/history/purge",{confirm_all:true});
-    state.links = state.links.map(link=>({...link,sources:link.sources.filter(source=>source!=="history")})).filter(link=>link.sources.length);
-    state.linkSelection = new Set([...state.linkSelection].filter(url=>state.links.some(link=>link.link===url)));
-    toast("Historique AllDebrid vidé");
-  } catch(error) { toast(error.message,true); }
-  finally {
-    state.deletingRemote = false; state.linkAt = 0;
-    if (state.route === "links") navigate("links",true);
     else updateSelection();
   }
 }
@@ -1359,11 +1329,9 @@ app.addEventListener("click", event => {
     if (button.dataset.locationOpen || button.dataset.locationRename || button.dataset.locationRemove) return locationAction(button);
     if (button.id === "batch-download") return openFolder(selectionBatch());
     if (button.id === "batch-delete") return deleteRemoteSelection();
-    if (button.id === "purge-history") return purgeRemoteHistory();
     if (button.id === "clear-selection") return clearSelection();
     if (button.dataset.expand) return toggleTorrent(button.dataset.expand);
     if (button.dataset.retryFiles) { const rec = state.torrents.get(button.dataset.retryFiles); rec.error = ""; return loadTorrentFiles(rec, state.scope); }
-    if (button.dataset.source) { state.selectionAnchor = null; state.linkSource = button.dataset.source; return applyLinkFilter(); }
     if (button.dataset.downloadAction || button.dataset.queueAction) return performDownloadAction(button);
     if (button.hasAttribute("data-storage-path")) return storageView(button.dataset.storagePath);
     if (button.hasAttribute("data-explorer-expand")) return toggleExplorerDirectory(button.dataset.explorerExpand);

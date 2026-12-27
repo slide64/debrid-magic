@@ -1,16 +1,15 @@
 [![Developed with ChatGPT](https://img.shields.io/badge/Developed%20with-ChatGPT-10A37F)](https://chatgpt.com/)
 
-# Debrid Magic v0.5.10
+# Debrid Magic v0.5.11
 
 Gestionnaire de téléchargements Docker pour AllDebrid. Interface web, téléchargement autonome avec aria2 et choix du dossier de destination.
 
 ## Fonctionnalités
 
 - Torrents AllDebrid avec sélection des fichiers et dossiers, individuellement ou en lot.
-- Liens sauvegardés et historique AllDebrid (l’historique doit être activé sur le compte, et ne conserve que trois jours).
+- Liens sauvegardés sur AllDebrid, sans affichage ni consultation de l’historique distant.
 - Suppression des torrents entiers et liens sauvegardés sélectionnés, individuellement ou par lot. Les torrents non prêts peuvent être sélectionnés pour suppression mais pas téléchargés. Une sélection partielle de fichiers ne supprime pas le torrent entier.
 - Suppression des éléments visibles et sélectionnés uniquement ; les fichiers locaux ne sont jamais supprimés par ces actions. La suppression d’un torrent peut invalider ses liens encore utilisés : termine les téléchargements associés, les préparations identifiables sont protégées.
-- L’API officielle AllDebrid ne permet que la purge globale de l’historique. **Vider l’historique** est donc une action distincte avec confirmation ; retirer un lien sauvegardé ne purge pas son entrée d’historique. [Documentation officielle](https://docs.alldebrid.com/#user-links).
 - Sélecteur de destination avec les derniers dossiers utilisés.
 - File de préparation persistante : les liens sont débridés côté serveur et transmis à aria2 en arrière-plan.
 - Téléchargements côté serveur via aria2 et tableau de bord.
