@@ -64,6 +64,41 @@ class NewFeatures(unittest.IsolatedAsyncioTestCase):
             storage_module.storage.resolve(virtual)
         self.assertEqual(storage_module.storage.resolve(""),self.root)
 
+    async def test_zimaos_sources_and_cross_disk_links(self):
+        data = self.root.parent / "DATA"
+        media = self.root.parent / "media"
+        data.mkdir(); media.mkdir()
+        (data / "AppData").mkdir()
+        (data / "Documents").mkdir()
+        (media / "SSD").mkdir()
+        (media / "SSD" / "Films").mkdir()
+        (media / "SSD" / "AppData").mkdir()
+        (data / "Media").symlink_to(media / "SSD" / "Films", target_is_directory=True)
+        (media / "ZimaOS-HD").symlink_to(data, target_is_directory=True)
+        (data / "outside").symlink_to(Path("/etc"), target_is_directory=True)
+        registry.settings.storage_zima_data_root = str(data)
+        registry.settings.storage_zima_media_root = str(media)
+        response = await self.client.get("/api/locations")
+        source_ids = [s["id"] for s in response.json()["sources"]]
+        self.assertIn("zima_data", source_ids)
+        self.assertIn("zima_media", source_ids)
+        response = await self.client.get("/api/locations/source/zima_data")
+        self.assertEqual(response.json()["folders"], ["Documents", "Media"])
+        response = await self.client.get("/api/locations/source/zima_media")
+        self.assertEqual(response.json()["folders"], ["SSD", "ZimaOS-HD"])
+        result = await self.client.post("/api/locations", json={"label":"Films","source":"zima_data","path":"Media"})
+        virtual = "@" + result.json()["id"]
+        self.assertEqual(storage_module.storage.resolve(virtual), media / "SSD" / "Films")
+        for path in ("AppData", "outside", ""):
+            result = await self.client.post("/api/locations",json={"label":"Interdit","source":"zima_data","path":path})
+            self.assertEqual(result.status_code,400)
+        result = await self.client.post("/api/locations",json={"label":"SSD","source":"zima_media","path":"SSD"})
+        virtual = "@" + result.json()["id"]
+        result = await self.client.get("/api/storage",params={"path":virtual})
+        self.assertEqual([x["name"] for x in result.json()["entries"]], ["Films"])
+        with self.assertRaises(AppError):
+            storage_module.storage.delete(virtual + "/AppData", True)
+
     async def test_reject_outside_local_root(self):
         response = await self.client.post("/api/locations",json={"label":"escape","source":"extra","path":"../"})
         self.assertEqual(response.status_code,400)

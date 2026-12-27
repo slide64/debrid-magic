@@ -1,6 +1,6 @@
 [![Developed with ChatGPT](https://img.shields.io/badge/Developed%20with-ChatGPT-10A37F)](https://chatgpt.com/)
 
-# Debrid Magic v0.5
+# Debrid Magic v0.5.1
 
 Gestionnaire de téléchargements Docker pour AllDebrid. Interface web, téléchargement autonome avec aria2 et choix du dossier de destination.
 
@@ -139,3 +139,25 @@ Un proxy inverse doit permettre les flux longs et les gros fichiers.
 Documentation Docker : [propagation des bind mounts](https://docs.docker.com/engine/storage/bind-mounts/#configure-bind-propagation).
 
 Dans l’Explorateur, sélectionne un fichier existant puis **Télécharger sur ce PC** pour le récupérer depuis le stockage.
+
+
+### ZimaOS : accéder aux disques locaux
+
+Utilise **`docker-compose.zimaos.yml`** (SMB/NFS inclus) ou
+**`docker-compose.zimaos-local.yml`** (sans service de montage réseau),
+dans le même projet Arcane. Aucun changement de `STORAGE_HOST_PATH` ni de
+`STORAGE_LOCAL_HOST_PATH` n'est requis : les anciens stockages restent inchangés.
+
+Le Compose ZimaOS monte `/DATA` et `/media` dans app et aria2 aux mêmes
+chemins que sur l'hôte. Dans **Stockages → Ajouter → Dossier local → Source**,
+choisis « ZimaOS – données (/DATA) » ou « ZimaOS – disques (/media) ».
+Si `/DATA/.media` existe, une troisième source permet d'y accéder.
+Choisis le dossier ou le disque, donne-lui un nom et ajoute-le.
+Les liens symboliques ZimaOS vers d'autres dossiers de données autorisés
+sont suivis dans ce sélecteur. Les racines générales et les dossiers
+AppData ne sont pas proposés comme destinations ; les autres chemins
+système ne sont pas montés. Les deux arbres de données sont accessibles
+en lecture/écriture aux conteneurs : ce Compose est prévu uniquement
+pour un réseau local de confiance. Après ajout d'un nouveau disque ou
+modification des montages de l'hôte, redéploie les conteneurs pour actualiser
+les bind mounts. Vérifie que le disque est monté sur l'hôte avant d'écrire.

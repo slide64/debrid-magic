@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.1
+
+- Compose dédié à ZimaOS : accès aux données /DATA, disques /media et /DATA/.media si présent.
+- Sélecteur de dossiers locaux avec résolution des liens symboliques ZimaOS autorisés.
+- Conservation de tous les anciens chemins et noms de stockage.
+
 ## 0.5.0
 
 - Stockages nommés locaux, SMB et NFS, avec gestion depuis l’interface.

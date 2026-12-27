@@ -7,7 +7,7 @@ from pathlib import Path, PurePosixPath
 
 from app.core.config import settings
 from app.core.errors import AppError
-from app.services.locations import get_location, location_root
+from app.services.locations import get_location, location_root, zima_safe
 
 
 class StorageService:
@@ -29,13 +29,20 @@ class StorageService:
         normalized = self.normalize(relative)
         first, _, tail = normalized.partition("/")
         root = self.root
+        zima = False
         if re.fullmatch(r"@[0-9a-f]{32}", first):
-            root = location_root(get_location(first[1:]))
+            row = get_location(first[1:])
+            root = location_root(row)
+            zima = row["kind"] == "local" and row["source"].startswith("zima_")
             normalized = tail
         target = (root / normalized).resolve()
-        if not target.is_relative_to(root):
+        if not target.is_relative_to(root) or (zima and not zima_safe(target)):
             raise AppError("Chemin interdit.")
         return target
+
+    def is_zima(self, relative: str) -> bool:
+        first = self.normalize(relative).partition("/")[0]
+        return bool(re.fullmatch(r"@[0-9a-f]{32}", first) and get_location(first[1:])["source"].startswith("zima_"))
 
     @staticmethod
     def child(parent: str, name: str) -> str:
@@ -62,12 +69,13 @@ class StorageService:
             raise AppError("Dossier introuvable.")
 
         entries = []
+        is_zima = self.is_zima(relative)
         try:
             with os.scandir(target) as children:
                 for item in children:
                     try:
                         # Do not present symlinks as ordinary directories/files.
-                        if item.is_symlink():
+                        if item.is_symlink() or (is_zima and not zima_safe(Path(item.path))):
                             continue
                         is_dir = item.is_dir(follow_symlinks=False)
                         if only_folders and not is_dir:
@@ -106,7 +114,10 @@ class StorageService:
         if (not parts or raw.startswith("/") or ".." in parts or "\x00" in raw
                 or (len(parts) == 1 and re.fullmatch(r"@[0-9a-f]{32}", parts[0]))):
             raise AppError("Chemin de modification invalide ou racine protégée.")
-        return self.resolve("/".join(parts[:-1])) / parts[-1]
+        target = self.resolve("/".join(parts[:-1])) / parts[-1]
+        if self.is_zima(relative) and not zima_safe(target):
+            raise AppError("Dossier système protégé.")
+        return target
 
     def create_directory(self, parent: str, name: str) -> str:
         clean_name = self._safe_name(name)
@@ -118,6 +129,8 @@ class StorageService:
         if not self.normalize(parent) and re.fullmatch(r"@[0-9a-f]{32}", clean_name):
             raise AppError("Nom réservé aux stockages.")
         target = parent_path / clean_name
+        if self.is_zima(parent) and not zima_safe(target):
+            raise AppError("Dossier système protégé.")
 
         try:
             target.mkdir(parents=False, exist_ok=False)
@@ -140,6 +153,8 @@ class StorageService:
         if source.parent == self.root and re.fullmatch(r"@[0-9a-f]{32}", clean_name):
             raise AppError("Nom réservé aux stockages.")
         destination = source.parent / clean_name
+        if self.is_zima(relative) and not zima_safe(destination):
+            raise AppError("Dossier système protégé.")
 
         if destination.exists() or destination.is_symlink():
             raise AppError("Un élément porte déjà ce nom.")
@@ -164,6 +179,10 @@ class StorageService:
                 target.unlink()
             elif target.is_dir():
                 if recursive:
+                    if self.is_zima(relative):
+                        for directory, dirs, files in os.walk(target, followlinks=False):
+                            if any(not zima_safe(Path(directory) / name) for name in (*dirs, *files)):
+                                raise AppError("Ce dossier contient des données système protégées.")
                     shutil.rmtree(target)
                 else:
                     target.rmdir()

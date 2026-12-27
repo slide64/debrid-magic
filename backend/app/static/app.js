@@ -5,7 +5,7 @@ const app = $("app");
 const state = {
   route: "", scope: null, pollTimer: null, pollPromise: null,
   destination: localStorage.getItem("bebrid-destination") || "",
-  locations: [], mountEnabled: false, browserFiles: [], browserRun: 0,
+  locations: [], locationSources: [], mountEnabled: false, browserFiles: [], browserRun: 0,
   folder: "", explorerEntry: null, favorites: [], favoriteLoaded: false,
   explorerRequest: null, pickerRequest: null, pickerPath: "", pickerValid: false,
   pendingBatch: null, submitting: false, confirmResolve: null,
@@ -355,7 +355,7 @@ function visiblePath(path) {
 }
 async function loadLocations(options = {}) {
   const data = await api("/api/locations", options);
-  state.locations = data.locations || []; state.mountEnabled = data.mount_enabled;
+  state.locations = data.locations || []; state.locationSources = data.sources || []; state.mountEnabled = data.mount_enabled;
   return data;
 }
 function locationChips(path, attr) {
@@ -684,7 +684,7 @@ async function locations(scope) {
     app.innerHTML = `<section class="location-list">${state.locations.map(loc => `
       <article class="panel location-row">
         <div><strong>${esc(loc.label)}</strong> <span class="location-status ${loc.available ? "online" : "offline"}">${loc.available ? (loc.kind === "local" ? "Disponible" : "Monté") : "Hors ligne"}</span>
-        <p>${loc.kind === "local" ? (loc.id === "default" ? "Stockage initial" : (loc.source === "extra" ? "Autres dossiers locaux" : "Stockage initial") + " / " + esc(loc.path)) : esc(loc.kind.toUpperCase() + " · " + loc.server + " / " + loc.share)}</p></div>
+        <p>${loc.kind === "local" ? (loc.id === "default" ? "Stockage initial" : esc(state.locationSources.find(s => s.id === loc.source)?.label || "Stockage local") + " / " + esc(loc.path)) : esc(loc.kind.toUpperCase() + " · " + loc.server + " / " + loc.share)}</p></div>
         <div class="actions"><button class="secondary" data-location-open="${esc(loc.id)}" ${loc.available ? "" : "disabled"}>Explorer</button>
         <button class="secondary" data-location-rename="${esc(loc.id)}">Renommer</button>
         ${loc.kind !== "local" ? `<button class="secondary" data-location-connect="${esc(loc.id)}">Reconnecter</button>` : ""}
@@ -695,7 +695,7 @@ async function locations(scope) {
       <label>Nom personnalisé<input name="label" required maxlength="100" placeholder="Ex. Films, NAS, SSD"></label>
       <label>Type<select name="kind" id="location-kind"><option value="local">Dossier local</option><option value="smb" ${data.mount_enabled ? "" : "disabled"}>SMB / CIFS</option><option value="nfs" ${data.mount_enabled ? "" : "disabled"}>NFS</option></select></label>
       <div id="location-local" class="location-fields">
-        <label>Source<select name="source" id="location-source"><option value="default">Stockage initial</option><option value="extra">Autres dossiers locaux</option></select></label>
+        <label>Source<select name="source" id="location-source">${state.locationSources.map(s => `<option value="${esc(s.id)}">${esc(s.label)}</option>`).join("")}</select></label>
         <label>Dossier relatif<input name="path" id="location-path" placeholder="Racine" autocomplete="off"></label>
         <div class="actions"><button type="button" class="secondary" id="location-parent">↑ Parent</button><button type="button" class="secondary" id="location-browse">Lister les dossiers</button></div>
         <div id="location-folders" class="location-chips"></div>
@@ -714,6 +714,7 @@ async function locations(scope) {
     $("location-source").onchange = () => { $("location-path").value = ""; browseLocal(); };
     $("location-parent").onclick = () => { $("location-path").value = parentPath($("location-path").value); browseLocal(); };
     $("location-browse").onclick = browseLocal;
+    if (state.locationSources.some(s => s.id === "zima_data")) $("location-source").value = "zima_data";
     locationFields(); browseLocal();
   } catch (error) { if (alive(scope) && !abortError(error)) errorView(error); }
 }

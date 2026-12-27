@@ -1,0 +1,55 @@
+name: bebrid-magic
+
+services:
+  app:
+    build:
+      context: "https://github.com/slide64/debrid-magic.git#main:backend"
+    container_name: bebrid-magic
+    environment:
+      TZ: ${TZ:-Europe/Paris}
+      ALLDEBRID_API_KEY: ${ALLDEBRID_API_KEY}
+      ARIA2_RPC_URL: http://aria2:6800/jsonrpc
+      ARIA2_RPC_SECRET: ${ARIA2_RPC_SECRET}
+      DATABASE_PATH: /data/app.db
+      STORAGE_ROOT: /storage
+      STORAGE_LOCAL_ROOT: /storage-local
+      STORAGE_ZIMA_DATA_ROOT: /DATA
+      STORAGE_ZIMA_MEDIA_ROOT: /media
+    ports:
+      - "${WEB_PORT:-8079}:8000"
+    volumes:
+      - ./data:/data
+      - ${STORAGE_HOST_PATH}:/storage
+      - ${STORAGE_LOCAL_HOST_PATH:-./local-storage}:/storage-local
+      - /DATA:/DATA
+      - /media:/media
+    depends_on:
+      - aria2
+    restart: unless-stopped
+    networks:
+      - app-net
+
+  aria2:
+    image: p3terx/aria2-pro:latest
+    container_name: bebrid-aria2
+    environment:
+      TZ: ${TZ:-Europe/Paris}
+      RPC_SECRET: ${ARIA2_RPC_SECRET}
+      PUID: "0"
+      PGID: "0"
+      UMASK_SET: "022"
+      IPV6_MODE: "false"
+      UPDATE_TRACKERS: "false"
+    volumes:
+      - ./aria2-config:/config
+      - ${STORAGE_HOST_PATH}:/storage
+      - ${STORAGE_LOCAL_HOST_PATH:-./local-storage}:/storage-local
+      - /DATA:/DATA
+      - /media:/media
+    restart: unless-stopped
+    networks:
+      - app-net
+
+networks:
+  app-net:
+    driver: bridge

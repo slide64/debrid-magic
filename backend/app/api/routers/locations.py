@@ -13,7 +13,7 @@ from app.core.errors import AppError
 from app.db.database import connect
 from app.providers.aria2 import aria2
 from app.services.locations import (get_location, list_locations, local_path, location_root,
-                                    location_lock, mount_request, mount_present)
+                                    location_lock, mount_request, mount_present, source_options, source_children)
 from app.services.downloads import list_queue
 
 router = APIRouter(prefix="/api/locations", tags=["locations"])
@@ -48,14 +48,13 @@ def fail(exc):
 
 @router.get("")
 def locations():
-    return {"ok": True, "locations": list_locations(), "mount_enabled": bool(settings.mount_rpc_url and settings.mount_rpc_secret)}
+    return {"ok": True, "locations": list_locations(), "sources": source_options(), "mount_enabled": bool(settings.mount_rpc_url and settings.mount_rpc_secret)}
 
 
 @router.get("/source/{source}")
 def source_folders(source: str, path: str = ""):
     try:
-        target = local_path(source, path)
-        folders = sorted([p.name for p in target.iterdir() if not p.is_symlink() and p.is_dir()], key=str.casefold)
+        folders = source_children(source, path)
         return {"ok": True, "folders": folders}
     except Exception as exc:
         return fail(exc)
@@ -68,7 +67,7 @@ async def create(request: NewLocation):
         try:
             label = label_value(request.label)
             if request.kind == "local":
-                await asyncio.to_thread(local_path, request.source, request.path)
+                await asyncio.to_thread(local_path, request.source, request.path, selecting=True)
             elif request.kind in {"smb", "nfs"}:
                 if not settings.mount_rpc_url or not settings.mount_rpc_secret:
                     raise AppError("Le service SMB/NFS n'est pas activé.")

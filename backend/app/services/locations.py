@@ -22,23 +22,84 @@ def get_location(id: str) -> dict:
     return dict(row)
 
 
+def source_options() -> list[dict]:
+    sources = [{"id": "default", "label": "Stockage initial"},
+               {"id": "extra", "label": "Autres dossiers locaux"}]
+    if getattr(settings, "storage_zima_data_root", ""):
+        sources.append({"id": "zima_data", "label": "ZimaOS – données (/DATA)"})
+        disks = Path(settings.storage_zima_data_root) / ".media"
+        if disks.is_dir():
+            sources.append({"id": "zima_disks", "label": "ZimaOS – disques (/DATA/.media)"})
+    if getattr(settings, "storage_zima_media_root", ""):
+        sources.append({"id": "zima_media", "label": "ZimaOS – disques (/media)"})
+    return sources
+
+
 def local_source(source: str) -> Path:
     if source == "default":
         return Path(settings.storage_root).resolve()
     if source == "extra":
         return Path(settings.storage_local_root).resolve()
+    if source in {"zima_data", "zima_disks"} and getattr(settings, "storage_zima_data_root", ""):
+        root = Path(settings.storage_zima_data_root)
+        return (root / ".media" if source == "zima_disks" else root).resolve()
+    if source == "zima_media" and getattr(settings, "storage_zima_media_root", ""):
+        return Path(settings.storage_zima_media_root).resolve()
     raise AppError("Source locale inconnue.")
 
 
-def local_path(source: str, relative: str) -> Path:
+def zima_roots() -> list[Path]:
+    return [Path(value).resolve() for value in (
+        getattr(settings, "storage_zima_data_root", ""),
+        getattr(settings, "storage_zima_media_root", "")) if value]
+
+
+def zima_safe(path: Path) -> bool:
+    # Do not expose application data or hidden directories through the ZimaOS
+    # discovery sources; .media is ZimaOS's own disk directory.
+    for root in zima_roots():
+        if path.is_relative_to(root):
+            relative = path.relative_to(root)
+            if any(part.casefold() == "appdata" or (part.startswith(".") and part != ".media")
+                   for part in relative.parts):
+                return False
+            return True
+    return False
+
+
+def local_path(source: str, relative: str, *, selecting=False) -> Path:
     parts = PurePosixPath(relative).parts
     if relative.startswith("/") or ".." in parts or "\x00" in relative:
         raise AppError("Chemin local interdit.")
     root = local_source(source)
     target = (root / relative).resolve()
-    if not target.is_relative_to(root) or not target.is_dir():
+    if source.startswith("zima_"):
+        if not zima_safe(root / relative) or not zima_safe(target):
+            raise AppError("Dossier système ou hors des stockages ZimaOS autorisés.")
+        if selecting and (target in zima_roots() or any(target == r / ".media" for r in zima_roots())):
+            raise AppError("Choisis un dossier de données ou un disque, pas la racine générale de ZimaOS.")
+    elif not target.is_relative_to(root):
+        raise AppError("Dossier local inaccessible.")
+    if not target.is_dir():
         raise AppError("Dossier local inaccessible.")
     return target
+
+
+def source_children(source: str, relative: str) -> list[str]:
+    target = local_path(source, relative)
+    result = []
+    for child in target.iterdir():
+        try:
+            if not child.is_dir():
+                continue
+            if child.is_symlink() and not source.startswith("zima_"):
+                continue
+            if source.startswith("zima_"):
+                local_path(source, "/".join(x for x in (relative, child.name) if x))
+            result.append(child.name)
+        except (AppError, OSError, RuntimeError):
+            continue
+    return sorted(result, key=str.casefold)
 
 
 def mount_present(path: Path, kind: str) -> bool:
@@ -56,7 +117,7 @@ def mount_present(path: Path, kind: str) -> bool:
 
 def location_root(row: dict, require_available=True) -> Path:
     if row["kind"] == "local":
-        return local_path(row["source"] or "default", row["path"])
+        return local_path(row["source"] or "default", row["path"], selecting=True)
     root = Path(settings.storage_mount_root) / row["id"]
     if require_available and not mount_present(root, row["kind"]):
         raise AppError("Stockage distant non monté. Reconnecte-le dans Stockages.")
