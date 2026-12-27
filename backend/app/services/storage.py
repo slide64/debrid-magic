@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 from pathlib import Path, PurePosixPath
 
 from app.core.config import settings
 from app.core.errors import AppError
+from app.services.locations import get_location, location_root
 
 
 class StorageService:
@@ -24,15 +26,20 @@ class StorageService:
         return "/".join(parts)
 
     def resolve(self, relative: str) -> Path:
-        target = (self.root / self.normalize(relative)).resolve()
-
-        if target != self.root and self.root not in target.parents:
+        normalized = self.normalize(relative)
+        first, _, tail = normalized.partition("/")
+        root = self.root
+        if re.fullmatch(r"@[0-9a-f]{32}", first):
+            root = location_root(get_location(first[1:]))
+            normalized = tail
+        target = (root / normalized).resolve()
+        if not target.is_relative_to(root):
             raise AppError("Chemin interdit.")
-
         return target
 
-    def _relative(self, path: Path) -> str:
-        return path.relative_to(self.root).as_posix()
+    @staticmethod
+    def child(parent: str, name: str) -> str:
+        return "/".join(x for x in (parent, name) if x)
 
     @staticmethod
     def _safe_name(name: str) -> str:
@@ -67,7 +74,7 @@ class StorageService:
                             continue
                         entry = {
                             "name": item.name,
-                            "path": self._relative(Path(item.path)),
+                            "path": self.child(self.normalize(relative), item.name),
                             "type": "directory" if is_dir else "file",
                         }
                         if not only_folders:
@@ -96,7 +103,8 @@ class StorageService:
         # must never delete the file it points to.
         raw = str(relative or "")
         parts = PurePosixPath(raw).parts
-        if not parts or raw.startswith("/") or ".." in parts or "\x00" in raw:
+        if (not parts or raw.startswith("/") or ".." in parts or "\x00" in raw
+                or (len(parts) == 1 and re.fullmatch(r"@[0-9a-f]{32}", parts[0]))):
             raise AppError("Chemin de modification invalide ou racine protégée.")
         return self.resolve("/".join(parts[:-1])) / parts[-1]
 
@@ -107,6 +115,8 @@ class StorageService:
         if not parent_path.exists() or not parent_path.is_dir():
             raise AppError("Dossier parent introuvable.")
 
+        if not self.normalize(parent) and re.fullmatch(r"@[0-9a-f]{32}", clean_name):
+            raise AppError("Nom réservé aux stockages.")
         target = parent_path / clean_name
 
         try:
@@ -116,7 +126,7 @@ class StorageService:
         except PermissionError as exc:
             raise AppError("Création refusée par les permissions.") from exc
 
-        return self._relative(target)
+        return self.child(self.normalize(parent), clean_name)
 
     def rename(self, relative: str, new_name: str) -> str:
         clean_name = self._safe_name(new_name)
@@ -127,6 +137,8 @@ class StorageService:
         if not source.exists() and not source.is_symlink():
             raise AppError("Élément introuvable.")
 
+        if source.parent == self.root and re.fullmatch(r"@[0-9a-f]{32}", clean_name):
+            raise AppError("Nom réservé aux stockages.")
         destination = source.parent / clean_name
 
         if destination.exists() or destination.is_symlink():
@@ -137,7 +149,7 @@ class StorageService:
         except PermissionError as exc:
             raise AppError("Renommage refusé par les permissions.") from exc
 
-        return self._relative(destination)
+        return self.child("/".join(PurePosixPath(relative).parts[:-1]), clean_name)
 
     def delete(self, relative: str, recursive: bool = False) -> None:
         target = self.entry_path(relative)

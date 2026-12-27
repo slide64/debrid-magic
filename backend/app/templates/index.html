@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Debrid Magic</title>
-  <link rel="stylesheet" href="/static/style.css?v=0.4.0">
+  <link rel="stylesheet" href="/static/style.css?v=0.5.0">
 </head>
 <body>
 <div class="shell">
@@ -15,6 +15,7 @@
       <button data-route="magnets"><span class="nav-icon">⬡</span><span>Torrents</span></button>
       <button data-route="links"><span class="nav-icon">↗</span><span>Liens débridés</span></button>
       <button data-route="downloads"><span class="nav-icon">⇩</span><span>Téléchargements</span></button>
+      <button data-route="locations"><span class="nav-icon">▤</span><span>Stockages</span></button>
       <button data-route="storage"><span class="nav-icon">▣</span><span>Explorateur</span></button>
     </nav>
     <div id="health" class="health">Connexion…</div>
@@ -39,6 +40,7 @@
       <h3>Dernières destinations</h3>
       <div id="recent-list" class="recent-list"></div>
     </section>
+    <div id="picker-locations" class="location-chips"></div>
     <div class="folder-toolbar">
       <button id="folder-parent" class="secondary">↑ Parent</button>
       <div id="folder-crumbs" class="breadcrumbs"></div>
@@ -46,7 +48,16 @@
     <div id="folder-path" class="folder-current"></div>
     <div id="folder-list" class="folder-list"></div>
     <form id="folder-create-form" class="create-folder"><input id="folder-name" placeholder="Nouveau dossier" required><button>Créer ici</button></form>
-    <div class="modal-footer"><button id="folder-cancel" class="secondary">Annuler</button><button id="folder-choose" disabled>⇩ Télécharger ici</button></div>
+    <div class="modal-footer"><button id="folder-cancel" class="secondary">Annuler</button><button id="folder-pc" class="secondary">⇩ Télécharger sur ce PC</button><button id="folder-choose" disabled>⇩ Télécharger ici</button></div>
+  </section>
+</div>
+
+<div id="browser-modal" class="modal hidden" aria-hidden="true">
+  <div class="modal-backdrop" id="browser-backdrop"></div>
+  <section class="modal-card" role="dialog" aria-modal="true" aria-labelledby="browser-title">
+    <div class="modal-head"><div><h2 id="browser-title">Télécharger sur ce PC</h2><p>Le navigateur télécharge directement les fichiers. Autorise les téléchargements multiples si nécessaire.</p></div><button id="browser-close" class="secondary">Fermer</button></div>
+    <div id="browser-files" class="browser-files"></div>
+    <div class="modal-footer"><button id="browser-all">⇩ Tout télécharger</button></div>
   </section>
 </div>
 
@@ -69,6 +80,6 @@
   </section>
 </div>
 <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
-<script src="/static/app.js?v=0.4.0" defer></script>
+<script src="/static/app.js?v=0.5.0" defer></script>
 </body>
 </html>

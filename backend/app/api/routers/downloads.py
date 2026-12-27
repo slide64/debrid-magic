@@ -5,6 +5,7 @@ from pydantic import BaseModel, Field
 from fastapi.responses import JSONResponse
 
 from app.providers.aria2 import aria2
+from app.services.locations import location_lock
 from app.services.downloads import change_job, enqueue_batch, list_queue, queue_event
 
 router = APIRouter(prefix="/api/downloads", tags=["downloads"])
@@ -39,7 +40,8 @@ async def list_downloads() -> JSONResponse:
 @router.post("/batch")
 async def add_batch(request: BatchRequest) -> JSONResponse:
     try:
-        count = await asyncio.to_thread(enqueue_batch, request.destination, [item.model_dump() for item in request.items], request.torrents)
+        async with location_lock:
+            count = await asyncio.to_thread(enqueue_batch, request.destination, [item.model_dump() for item in request.items], request.torrents)
         queue_event.set()
         return JSONResponse({"ok": True, "queued": count}, status_code=202)
     except Exception as exc:
@@ -54,7 +56,8 @@ async def add_download(request: DownloadRequest) -> JSONResponse:
 @router.post("/queue/{job_id}/{action}")
 async def queue_action(job_id: int, action: str) -> JSONResponse:
     try:
-        await asyncio.to_thread(change_job, job_id, action)
+        async with location_lock:
+            await asyncio.to_thread(change_job, job_id, action)
         queue_event.set()
         return JSONResponse({"ok": True})
     except Exception as exc:

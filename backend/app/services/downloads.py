@@ -157,6 +157,8 @@ async def queue_download(source_link: str, filename: str, destination: str, rela
     # Prefer the file name supplied by the torrent. For saved links with no name,
     # use AllDebrid's actual resolved name and only then a URL fallback.
     resolved_name = safe_name(filename or unlocked.get("filename") or PurePosixPath(urlsplit(unlocked["link"]).path).name)
+    # Revalidate after a potentially lengthy AllDebrid unlock.
+    relative, target = await asyncio.to_thread(prepare_target, destination, relative_dir)
     gid = await aria2.add_uri(validate_link(unlocked["link"]), target, resolved_name)
     await asyncio.to_thread(record_download, resolved_name, relative, gid, job_id)
     return gid

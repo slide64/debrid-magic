@@ -1,0 +1,108 @@
+import importlib.util
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+import httpx
+from fastapi import FastAPI
+
+from app.api.routers import browser_downloads, locations, storage
+from app.db import database
+from app.services import locations as registry, storage as storage_module
+from app.core.errors import AppError
+
+class Stream(httpx.AsyncByteStream):
+    async def __aiter__(self):
+        yield b"test file"
+
+class NewFeatures(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        self.root = root / "storage"
+        self.extra = root / "extra"
+        self.root.mkdir(); self.extra.mkdir()
+        (self.extra / "Films").mkdir()
+        settings = SimpleNamespace(database_path=str(root / "db"), storage_root=str(self.root),
+                                   storage_local_root=str(self.extra), storage_mount_root=str(root/"mounts"),
+                                   mount_rpc_url="http://mounts:8090", mount_rpc_secret="test")
+        for module in (database, registry, storage_module, locations):
+            p = patch.object(module, "settings", settings); p.start(); self.addCleanup(p.stop)
+        database.init_database()
+        app = FastAPI()
+        for module in (locations, storage, browser_downloads):
+            app.include_router(module.router)
+        self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
+        self.addAsyncCleanup(self.client.aclose)
+        browser_downloads.tickets.clear()
+
+    async def test_local_alias_and_remove_preserves_data(self):
+        res = await self.client.post("/api/locations", json={"label":"Films","source":"extra","path":"Films"})
+        id = res.json()["id"]
+        virtual = "@" + id
+        self.assertEqual(storage_module.storage.resolve(virtual), self.extra/"Films")
+        self.assertEqual(storage_module.storage.create_directory(virtual,"test"), virtual+"/test")
+        self.assertEqual(storage_module.storage.rename(virtual+"/test","rename"), virtual+"/rename")
+        res = await self.client.get("/api/storage",params={"path":virtual})
+        self.assertEqual(res.json()["entries"][0]["path"],virtual+"/rename")
+        with self.assertRaises(AppError):
+            storage_module.storage.delete(virtual,True)
+        res = await self.client.patch("/api/locations/"+id,json={"label":"Vidéo"})
+        self.assertTrue(res.json()["ok"])
+        self.assertEqual(registry.get_location(id)["label"],"Vidéo")
+        (self.extra/"Films"/"example.txt").write_text("contenu")
+        downloaded = await self.client.get("/api/storage/file",params={"path":virtual+"/example.txt"})
+        self.assertEqual(downloaded.content,b"contenu")
+        self.assertIn("attachment",downloaded.headers["content-disposition"])
+        res = await self.client.delete("/api/locations/"+id)
+        self.assertTrue(res.json()["ok"])
+        self.assertTrue((self.extra/"Films"/"rename").is_dir())
+        with self.assertRaises(AppError):
+            storage_module.storage.resolve(virtual)
+        self.assertEqual(storage_module.storage.resolve(""),self.root)
+
+    async def test_reject_outside_local_root(self):
+        response = await self.client.post("/api/locations",json={"label":"escape","source":"extra","path":"../"})
+        self.assertEqual(response.status_code,400)
+
+    async def test_offline_mount_does_not_fall_back(self):
+        id = "a"*32
+        with database.connect() as db:
+            db.execute("INSERT INTO storage_locations(id,label,kind) VALUES (?,?,'nfs')",(id,"NAS"))
+        folder = Path(registry.settings.storage_mount_root)/id
+        folder.mkdir(parents=True)
+        with self.assertRaises(AppError):
+            storage_module.storage.resolve("@"+id)
+        self.assertFalse(registry.list_locations()[1]["available"])
+
+    async def test_browser_manifest_and_stream(self):
+        with patch.object(browser_downloads.alldebrid,"magnet_files",AsyncMock(return_value=[{"n":"Album","e":[{"n":"é.txt","s":9,"l":"https://example.com/a"}]}])):
+            res = await self.client.post("/api/browser-downloads", json={"torrents":["1"]})
+        file = res.json()["files"][0]
+        self.assertEqual(file["name"],"é.txt")
+        self.assertEqual(file["path"],"Album")
+        async def open_remote(client,url,headers):
+            self.assertEqual(headers["Range"],"bytes=0-8")
+            return httpx.Response(206, headers={"content-range":"bytes 0-8/9","content-length":"9"}, stream=Stream())
+        with patch.object(browser_downloads.alldebrid,"unlock",AsyncMock(return_value={"link":"https://example.com/direct"})), patch.object(browser_downloads,"open_remote",open_remote):
+            res = await self.client.get(file["url"],headers={"Range":"bytes=0-8"})
+        self.assertEqual(res.status_code,206)
+        self.assertEqual(res.content,b"test file")
+        self.assertIn("filename*=UTF-8''%C3%A9.txt",res.headers["content-disposition"])
+        self.assertEqual(list(self.root.iterdir()),[])
+        self.assertEqual((await self.client.get("/api/browser-downloads/invalid")).status_code,404)
+
+    async def test_private_proxy_address_rejected(self):
+        with self.assertRaises(AppError):
+            await browser_downloads.public_url("http://127.0.0.1/test")
+
+    async def test_mount_input_validation(self):
+        spec = importlib.util.spec_from_file_location("mount_broker",Path(__file__).resolve().parents[1]/"mount-service/server.py")
+        module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+        self.assertEqual(module.validate({"kind":"smb","server":"192.168.1.40","share":"Films","username":"user","password":"a,b"})["password"],"a,b")
+        for data in ({"kind":"smb","server":"-evil","share":"s"},{"kind":"smb","server":"host","share":"../s"},{"kind":"nfs","server":"host","share":"/../s"},{"kind":"smb","server":"host","share":"s","username":"foo\nbar"}):
+            with self.assertRaises(ValueError):
+                module.validate(data)

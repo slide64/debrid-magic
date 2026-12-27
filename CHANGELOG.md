@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.0
+
+- Stockages nommés locaux, SMB et NFS, avec gestion depuis l’interface.
+- Téléchargement navigateur individuel et par lot, en flux HTTP.
+- Compose réseau optionnel, sans modification des données existantes.
+
+
 ## 0.4.0
 
 - Interface Debrid Magic : Torrents et Liens débridés, sélection individuelle ou par lots.

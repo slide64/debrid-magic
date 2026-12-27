@@ -226,3 +226,26 @@ nav button.active{box-shadow:inset 3px 0 var(--accent)}
   .download-card{gap:8px}
   .percent{text-align:left}
 }
+
+/* Named local and network storage */
+.location-chips { display:flex; flex-wrap:wrap; gap:8px; margin:0 0 14px; align-items:center; }
+.location-chip.chosen { border-color:#38bdf8; color:#7dd3fc; }
+.location-list { display:grid; gap:10px; margin-bottom:22px; }
+.location-row { display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; padding:16px; }
+.location-row p { margin:5px 0 0; color:var(--muted); overflow-wrap:anywhere; }
+.location-status { font-size:.75rem; margin-left:8px; padding:3px 8px; border-radius:12px; }
+.location-status.online { color:#86efac; background:#123524; }
+.location-status.offline { color:#fca5a5; background:#3a1c24; }
+.location-panel { padding:18px; max-width:860px; }
+.location-panel h2 { margin:0 0 16px; }
+.location-form, .location-fields { display:grid; gap:12px; }
+.location-form label { display:grid; gap:6px; font-size:.9rem; }
+.location-form input, .location-form select { width:100%; min-width:0; }
+.location-form .location-fields { padding:12px; border:1px solid var(--border); border-radius:10px; }
+.browser-files { display:grid; gap:5px; max-height:50vh; overflow-y:auto; }
+.browser-file { display:flex; gap:10px; align-items:center; color:inherit; border:1px solid var(--border); border-radius:7px; padding:10px; text-decoration:none; overflow-wrap:anywhere; }
+.browser-file:hover { border-color:#38bdf8; }
+.browser-file small { display:block; opacity:.7; margin-top:3px; }
+.modal-footer { flex-wrap:wrap; }
+
+.location-form input, .location-form select { padding:10px 12px; border:1px solid var(--border); border-radius:8px; background:var(--panel2); color:var(--text); font:inherit; }

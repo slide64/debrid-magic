@@ -2,16 +2,18 @@ from __future__ import annotations
 
 import asyncio
 import time
+import re
 from pathlib import Path
 
 from fastapi import APIRouter, Form, Query
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, FileResponse
 from pydantic import BaseModel
 
 from app.db.database import connect
 from app.services.storage import storage
 from app.providers.aria2 import aria2
 from app.services.downloads import list_queue
+from app.services.locations import get_location, location_root
 
 router = APIRouter(prefix="/api/storage", tags=["storage"])
 
@@ -30,6 +32,18 @@ def list_storage(path: str = "", folders_only: bool = False) -> JSONResponse:
             {"ok": False, "error": str(exc)},
             status_code=400,
         )
+
+
+@router.get("/file")
+def download_file(path: str):
+    try:
+        target = storage.entry_path(path)
+        if target.is_symlink() or not target.is_file():
+            raise ValueError("Sélectionne un fichier existant.")
+        return FileResponse(target, filename=target.name, media_type="application/octet-stream",
+                            headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
+    except Exception as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
 
 
 @router.post("/directories")
@@ -186,7 +200,13 @@ def recent_destinations() -> JSONResponse:
         if path in paths:
             continue
         try:
-            if storage.resolve(path).is_dir():
+            first = path.split("/", 1)[0]
+            if re.fullmatch(r"@[0-9a-f]{32}", first) and get_location(first[1:])["kind"] != "local":
+                # Only test the kernel mount table here; selecting the folder
+                # verifies its accessibility independently.
+                location_root(get_location(first[1:]))
+                paths.append(path)
+            elif storage.resolve(path).is_dir():
                 paths.append(path)
         except Exception:
             continue

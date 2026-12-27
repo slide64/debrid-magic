@@ -13,3 +13,6 @@ aria2-config/*
 *.db-*
 *.sqlite
 *.sqlite3
+
+mount-config/
+local-storage/

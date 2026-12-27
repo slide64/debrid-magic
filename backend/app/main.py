@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
-from app.api.routers import dashboard, downloads, health, links, magnets, pages, storage
+from app.api.routers import dashboard, downloads, health, links, magnets, pages, storage, locations, browser_downloads
 from app.db.database import init_database
 from app.providers.alldebrid import alldebrid
 from app.providers.aria2 import aria2
@@ -29,7 +29,7 @@ async def lifespan(app: FastAPI):
         await aria2.close()
 
 
-app = FastAPI(title="Debrid Magic", version="0.4.0", lifespan=lifespan)
+app = FastAPI(title="Debrid Magic", version="0.5.0", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
-for router in (pages, health, dashboard, storage, magnets, links, downloads):
+for router in (pages, health, dashboard, storage, magnets, links, downloads, locations, browser_downloads):
     app.include_router(router.router)

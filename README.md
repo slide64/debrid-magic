@@ -1,6 +1,6 @@
 [![Developed with ChatGPT](https://img.shields.io/badge/Developed%20with-ChatGPT-10A37F)](https://chatgpt.com/)
 
-# Debrid Magic v0.4
+# Debrid Magic v0.5
 
 Gestionnaire de téléchargements Docker pour AllDebrid. Interface web, téléchargement autonome avec aria2 et choix du dossier de destination.
 
@@ -56,3 +56,86 @@ docker compose up -d
 - Clic simple : sélectionner ; boutons Renommer et Supprimer dans la barre d’actions.
 - Clic droit : ouvrir, utiliser comme destination, ajouter aux favoris, renommer ou supprimer.
 - Les favoris et dernières destinations sont enregistrés dans `data/app.db`. La suppression définitive et la suppression récursive d’un dossier non vide demandent une confirmation.
+
+## Stockages locaux et réseau (v0.5)
+
+Dans **Stockages**, ajoute un dossier local ou un partage SMB/NFS, donne-lui un nom.
+Les stockages disponibles sont proposés dans **Explorateur** et dans **Télécharger**.
+Tu peux les renommer et retirer un stockage sans supprimer son contenu. Le stockage
+initial reste protégé pour conserver les chemins de téléchargement existants.
+
+### Dossiers locaux complémentaires
+
+Le Compose de base permet de parcourir le dossier principal `STORAGE_HOST_PATH`
+et un second répertoire hôte autorisé par `STORAGE_LOCAL_HOST_PATH` (par défaut
+`./local-storage`). Place les disques locaux ou les montages déjà effectués par
+l'hôte sous un répertoire commun autorisé ou ajoute les mêmes bind mounts sous
+`/storage-local` dans **app et aria2**. Ne monte pas la racine système `/`.
+
+### Monter SMB/NFS directement depuis Debrid Magic (Linux)
+
+Utilise à la place **`docker-compose.mounts.yml`**, qui reprend les mêmes chemins
+de données et noms de conteneurs. Dans Arcane, remplace le Compose du projet
+existant par ce fichier ; conserve `.env`, `data/` et `aria2-config/`.
+
+Une préparation unique du dossier dédié sur l'hôte Docker est indispensable pour
+la propagation des montages entre conteneurs. Exemple (en root sur ZimaOS/Linux) :
+
+```bash
+MOUNT_DIR=/DATA/AppData/debrid-magic/mounts
+mkdir -p "$MOUNT_DIR"
+mountpoint -q "$MOUNT_DIR" || mount --bind "$MOUNT_DIR" "$MOUNT_DIR"
+mount --make-rshared "$MOUNT_DIR"
+chmod 0555 "$MOUNT_DIR"
+findmnt -T "$MOUNT_DIR" -o TARGET,PROPAGATION
+```
+
+Le résultat doit indiquer `shared`. Ne modifie pas la propagation de la racine
+du système. Il faut que ce montage partagé soit rétabli avant le démarrage du
+projet après un redémarrage de l'hôte (persistance selon la distribution).
+Dans les variables Arcane / .env :
+`MOUNT_HOST_PATH=/DATA/AppData/debrid-magic/mounts`.
+Rebuild des services `app` et `mounts`, puis déploiement du projet existant.
+
+Depuis le menu Stockages :
+- SMB : IPv4 ou DNS du serveur, nom du partage (sans `//serveur/`),
+  utilisateur/mot de passe et domaine facultatif, version SMB2.1/3.x.
+  Sans utilisateur, le service tente une connexion invité.
+- NFS : IPv4 ou DNS, export absolu (ex. `/volume1/Downloads`), NFS 4.1/4/3.
+  Le serveur NFS doit autoriser le client et l'écriture (UID/GID, root_squash).
+- Reconnecter réessaie un montage configuré après une indisponibilité.
+  Si les identifiants sont erronés, retire puis recrée le stockage.
+- Le retrait refuse les téléchargements actifs, en attente ou en préparation.
+  Le démontage est normal, jamais forcé ni récursif.
+
+Le noyau Linux de l'hôte doit prendre en charge CIFS/NFS et Docker doit être
+rootful, avec support de la propagation des bind mounts.
+Seul le service `mounts` reçoit SYS_ADMIN et le profil AppArmor non confiné.
+Il n'a ni socket Docker, ni port publié. Cette capacité reste sensible :
+réserve le service à un réseau local de confiance. Les identifiants SMB sont
+conservés sur l'hôte dans `mount-config/` (répertoire 0700, fichiers 0600,
+**non chiffrés**), jamais dans Git. Le service tente de remonter les partages
+au démarrage. Le chemin de repli vide est protégé en écriture ; aria2 perd
+DAC_OVERRIDE et DAC_READ_SEARCH dans ce Compose, donc les permissions locales
+et distantes doivent autoriser les écritures nécessaires.
+
+Le statut « Monté » confirme la présence du montage, pas la disponibilité
+instantanée du serveur. Un NFS hard indisponible peut bloquer les opérations
+sur ce partage jusqu'au retour du serveur ; ne force pas son démontage
+pendant un transfert.
+
+### Télécharger sur ce PC
+
+Sélectionne les fichiers dans Torrents ou Liens débridés, clique Télécharger puis
+**Télécharger sur ce PC**. Le navigateur reçoit les fichiers via Debrid Magic
+en flux HTTP, sans fichier temporaire enregistré sur le serveur et sans aria2.
+Les liens sont valables deux heures (ou jusqu'au redémarrage de l'application).
+Le navigateur choisit le dossier de téléchargement et peut demander
+l'autorisation de téléchargements multiples. Les fichiers d'un torrent
+sont téléchargés séparément : le navigateur ne reconstitue pas ses dossiers.
+La bande passante du serveur est utilisée pour le transfert vers le PC.
+Un proxy inverse doit permettre les flux longs et les gros fichiers.
+
+Documentation Docker : [propagation des bind mounts](https://docs.docker.com/engine/storage/bind-mounts/#configure-bind-propagation).
+
+Dans l’Explorateur, sélectionne un fichier existant puis **Télécharger sur ce PC** pour le récupérer depuis le stockage.

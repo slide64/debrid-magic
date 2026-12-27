@@ -40,6 +40,13 @@ def init_database() -> None:
             CREATE TABLE IF NOT EXISTS storage_favorites (
                 path TEXT PRIMARY KEY, label TEXT NOT NULL, created_at INTEGER NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS storage_locations (
+                id TEXT PRIMARY KEY, label TEXT NOT NULL, kind TEXT NOT NULL,
+                source TEXT NOT NULL DEFAULT '', path TEXT NOT NULL DEFAULT '',
+                server TEXT NOT NULL DEFAULT '', share TEXT NOT NULL DEFAULT ''
+            );
+            INSERT OR IGNORE INTO storage_locations(id,label,kind)
+                VALUES ('default','Stockage local','local');
             CREATE TABLE IF NOT EXISTS recent_destinations (
                 path TEXT PRIMARY KEY, last_used INTEGER NOT NULL
             );

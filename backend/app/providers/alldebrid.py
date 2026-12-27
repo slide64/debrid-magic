@@ -35,7 +35,7 @@ class AllDebridProvider:
             raise AppError("La clé API AllDebrid n’est pas configurée.")
         return {
             "Authorization": f"Bearer {settings.alldebrid_api_key}",
-            "User-Agent": "Debrid-Magic/0.4",
+            "User-Agent": "Debrid-Magic/0.5",
         }
 
     async def request(self, method: str, path: str, data: Any = None) -> dict[str, Any]:
