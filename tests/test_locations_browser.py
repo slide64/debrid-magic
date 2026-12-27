@@ -1,4 +1,6 @@
 import importlib.util
+import io
+import zipfile
 import tempfile
 import unittest
 from pathlib import Path
@@ -38,6 +40,7 @@ class NewFeatures(unittest.IsolatedAsyncioTestCase):
         self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
         self.addAsyncCleanup(self.client.aclose)
         browser_downloads.tickets.clear()
+        browser_downloads.archives.clear()
 
     async def test_local_alias_and_remove_preserves_data(self):
         res = await self.client.post("/api/locations", json={"label":"Films","source":"extra","path":"Films"})
@@ -195,6 +198,109 @@ class NewFeatures(unittest.IsolatedAsyncioTestCase):
         self.assertIn("filename*=UTF-8''%C3%A9.txt",res.headers["content-disposition"])
         self.assertEqual(list(self.root.iterdir()),[])
         self.assertEqual((await self.client.get("/api/browser-downloads/invalid")).status_code,404)
+
+    async def test_browser_torrent_names_partial_paths_and_collisions(self):
+        tree = [{"n":"Album","e":[{"n":"A.txt","s":9,"l":"https://example.com/a"},
+                 {"n":"Sub","e":[{"n":"B.txt","s":9,"l":"https://example.com/b"}]}]}]
+        with patch.object(browser_downloads.alldebrid,"magnet_files",AsyncMock(return_value=tree)):
+            res = await self.client.post("/api/browser-downloads", json={"torrents":["1","2"],
+                "torrent_names":{"1":"Album","2":"Album","3":"Other"},
+                "items":[{"torrent":"3","filename":"CON.txt","source_link":"https://example.com/c",
+                          "relative_dir":"Other/../../disc","size":9},
+                         {"torrent":"3","filename":"con.TXT","source_link":"https://example.com/d",
+                          "relative_dir":"Other/disc","size":9}]})
+        self.assertEqual(res.status_code,200)
+        files = res.json()["files"]
+        self.assertEqual([(f["path"],f["name"]) for f in files],[
+            ("Other/disc","_CON.txt"),("Other/disc","_con (2).TXT"),
+            ("Album","A.txt"),("Album/Sub","B.txt"),
+            ("Album (2)","A.txt"),("Album (2)/Sub","B.txt")])
+        self.assertEqual(len({f["token"] for f in files}),6)
+        self.assertEqual(files[-1]["size"],9)
+        self.assertEqual(len({id(t[0]) for t in browser_downloads.tickets.values()}),1)
+
+    async def test_browser_archive_streams_selected_files_with_zip64(self):
+        data = {"torrents":["5"],"torrent_names":{"5":"Mon torrent"}}
+        nodes = [{"n":"Mon torrent","e":[{"n":"é.txt","s":9,"l":"https://example.com/a"},
+                 {"n":"dossier","e":[{"n":"b.txt","s":9,"l":"https://example.com/b"},
+                                  {"n":"c.txt","s":9,"l":"https://example.com/c"}]}]}]
+        with patch.object(browser_downloads.alldebrid,"magnet_files",AsyncMock(return_value=nodes)):
+            files = (await self.client.post("/api/browser-downloads",json=data)).json()["files"]
+        res = await self.client.post("/api/browser-downloads/archive",json={"tokens":[files[0]["token"],files[1]["token"]]})
+        self.assertEqual(res.status_code,200)
+        archive = res.json()
+        self.assertEqual(archive["name"],"Mon torrent.zip")
+        self.assertEqual((await self.client.get(archive["url"]+"/status")).json()["state"],"queued")
+        async def open_remote(client,url,headers):
+            self.assertEqual(headers,{"Accept-Encoding":"identity"})
+            return httpx.Response(200,headers={"content-length":"9"},stream=Stream())
+        with patch.object(browser_downloads.alldebrid,"unlock",AsyncMock(return_value={"link":"https://example.com/direct"})) as unlock, patch.object(browser_downloads,"open_remote",open_remote):
+            result = await self.client.get(archive["url"])
+            self.assertEqual(unlock.await_count,2)
+        self.assertEqual(result.status_code,200)
+        self.assertEqual(result.headers["content-type"],"application/zip")
+        self.assertIn("Mon%20torrent.zip",result.headers["content-disposition"])
+        with zipfile.ZipFile(io.BytesIO(result.content)) as z:
+            self.assertEqual(z.namelist(),["Mon torrent/é.txt","Mon torrent/dossier/b.txt"])
+            self.assertIsNone(z.testzip())
+            self.assertEqual(z.read(z.namelist()[0]),b"test file")
+            self.assertTrue(all(info.compress_type==zipfile.ZIP_STORED and info.extract_version>=45 for info in z.infolist()))
+        status = (await self.client.get(archive["url"]+"/status")).json()
+        self.assertEqual((status["state"],status["done"],status["bytes"]),("complete",2,18))
+        self.assertEqual(list(self.root.iterdir()),[])
+        self.assertEqual((await self.client.get(archive["url"])).status_code,409)
+
+    async def test_browser_archive_rejects_invalid_and_mixed_tickets(self):
+        first = (await self.client.post("/api/browser-downloads",json={"items":[{"source_link":"https://example.com/a","filename":"a.txt"}]})).json()["files"][0]
+        second = (await self.client.post("/api/browser-downloads",json={"items":[{"source_link":"https://example.com/b","filename":"a.txt"}]})).json()["files"][0]
+        for tokens,status in [([],422),(["invalid"],404),([first["token"],second["token"]],400)]:
+            self.assertEqual((await self.client.post("/api/browser-downloads/archive",json={"tokens":tokens})).status_code,status)
+
+    async def test_browser_archive_failed_file_is_not_marked_complete(self):
+        class BrokenStream(httpx.AsyncByteStream):
+            async def __aiter__(self):
+                yield b"short"
+                raise httpx.ReadError("interrupted")
+        item = (await self.client.post("/api/browser-downloads",json={"items":[{"source_link":"https://example.com/a","filename":"a.txt"}]})).json()["files"][0]
+        url = (await self.client.post("/api/browser-downloads/archive",json={"tokens":[item["token"]]})).json()["url"]
+        async def open_remote(client,url,headers):
+            return httpx.Response(200,headers={"content-length":"10"},stream=BrokenStream())
+        with patch.object(browser_downloads.alldebrid,"unlock",AsyncMock(return_value={"link":"https://example.com/direct"})), patch.object(browser_downloads,"open_remote",open_remote):
+            with self.assertRaises(RuntimeError):
+                await self.client.get(url)
+        status = (await self.client.get(url+"/status")).json()
+        self.assertEqual(status["state"],"error")
+        self.assertEqual(status["done"],0)
+        self.assertTrue(status["error"])
+
+    async def test_archive_yields_chunks_and_cancellation_closes_remote_stream(self):
+        chunks = []
+        class LargeStream(httpx.AsyncByteStream):
+            async def __aiter__(self):
+                for i in range(100):
+                    chunks.append(i)
+                    yield b"x" * 65536
+        item = (await self.client.post("/api/browser-downloads",json={"items":[{"source_link":"https://example.com/a","filename":"large.bin"}]})).json()["files"][0]
+        url = (await self.client.post("/api/browser-downloads/archive",json={"tokens":[item["token"]]})).json()["url"]
+        token = url.rsplit("/",1)[1]
+        upstream = httpx.Response(200,headers={"content-length":str(100*65536)},stream=LargeStream())
+        with patch.object(browser_downloads.alldebrid,"unlock",AsyncMock(return_value={"link":"https://example.com/direct"})), patch.object(browser_downloads,"open_remote",AsyncMock(return_value=upstream)):
+            response = await browser_downloads.download_archive(token)
+            iterator = response.body_iterator
+            header = await anext(iterator)
+            self.assertTrue(header.startswith(b"PK"))  # ZIP local-header, before file contents
+            self.assertEqual(chunks,[])
+            data = await anext(iterator)
+            self.assertEqual(len(data),65536)
+            self.assertEqual(chunks,[0])
+            await iterator.aclose()
+        self.assertTrue(upstream.is_closed)
+        self.assertEqual(browser_downloads.archives[token]["state"],"cancelled")
+
+    async def test_browser_missing_filename_resolved_and_sanitized(self):
+        with patch.object(browser_downloads.alldebrid,"unlock",AsyncMock(return_value={"link":"https://example.com/direct","filename":"movie.mkv"})):
+            result = await self.client.post("/api/browser-downloads",json={"items":[{"source_link":"https://example.com/a"}]})
+        self.assertEqual(result.json()["files"][0]["name"],"movie.mkv")
 
     async def test_private_proxy_address_rejected(self):
         with self.assertRaises(AppError):

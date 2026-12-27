@@ -1,6 +1,6 @@
 [![Developed with ChatGPT](https://img.shields.io/badge/Developed%20with-ChatGPT-10A37F)](https://chatgpt.com/)
 
-# Debrid Magic v0.5.11
+# Debrid Magic v0.5.12
 
 Gestionnaire de téléchargements Docker pour AllDebrid. Interface web, téléchargement autonome avec aria2 et choix du dossier de destination.
 
@@ -111,10 +111,20 @@ restent accessibles.
 Sélectionne les fichiers dans Torrents ou Liens débridés, clique Télécharger puis
 **Télécharger sur ce PC**. Le navigateur reçoit les fichiers via Debrid Magic
 en flux HTTP, sans fichier temporaire enregistré sur le serveur et sans aria2.
-Les liens sont valables deux heures (ou jusqu'au redémarrage de l'application).
-Le navigateur choisit le dossier de téléchargement et peut demander
-l'autorisation de téléchargements multiples. Les fichiers d'un torrent
-sont téléchargés séparément : le navigateur ne reconstitue pas ses dossiers.
+Les liens sont valables deux heures d'inactivité (ou jusqu'au redémarrage de l'application).
+
+- **Télécharger dans un dossier** : dans Chrome ou Edge, depuis une adresse HTTPS
+  (ou un contexte local sécurisé), sélectionne une seule fois un dossier sur le PC.
+  Debrid Magic crée un dossier au nom de chaque torrent et conserve les sous-dossiers.
+  Un dossier déjà présent n'est pas réutilisé : un suffixe est ajouté. Le transfert
+  est suivi dans la fenêtre et peut être annulé ; garde cette fenêtre ouverte.
+- **Télécharger en ZIP** : compatible également avec HTTP. L'archive unique
+  conserve la même arborescence et porte le nom du torrent si un seul est choisi.
+  Le ZIP est produit en flux, sans compression et avec ZIP64 pour les gros fichiers,
+  sans constituer toute l'archive en mémoire ou sur le disque du serveur.
+  Le navigateur gère l'enregistrement et l'annulation ; la décompression est à faire sur le PC.
+- Le téléchargement individuel reste disponible sur chaque ligne.
+
 La bande passante du serveur est utilisée pour le transfert vers le PC.
 Un proxy inverse doit permettre les flux longs et les gros fichiers.
 

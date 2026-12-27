@@ -5,7 +5,7 @@ const app = $("app");
 const state = {
   route: "", scope: null, pollTimer: null, pollPromise: null,
   destination: localStorage.getItem("bebrid-destination") || "",
-  locations: [], locationSources: [], browserFiles: [], browserRun: 0, browserSelection: new Set(), browserAnchor: null, browserBusy: false,
+  locations: [], locationSources: [], browserFiles: [], browserRun: 0, browserSelection: new Set(), browserAnchor: null, browserBusy: false, browserAbort: null, browserMode: "",
   folder: "", explorerNodes: new Map(), explorerRoots: [], explorerSelection: new Set(), explorerBusy: false,
   explorerRequest: null, pickerRequest: null, pickerPath: "", pickerValid: false,
   pendingBatch: null, submitting: false, deletingRemote: false, confirmResolve: null,
@@ -301,22 +301,30 @@ async function links(scope, force) {
 }
 function selectionBatch() {
   if (state.route === "links") {
-    const items = state.links.filter(link => state.linkSelection.has(link.link)).map(link => ({source_link: link.link, filename: link.filename || "", relative_dir: ""}));
-    return {kind: "links", items, torrents: [], summary: plural(items.length, "lien")};
+    const selected = state.links.filter(link => state.linkSelection.has(link.link));
+    const items = selected.map(link => ({source_link: link.link, filename: link.filename || "", relative_dir: ""}));
+    const browserItems = items.map((item,index)=>({...item,size:Math.max(0,Number(selected[index].size)||0)}));
+    return {kind: "links", items, torrents: [], browserItems, summary: plural(items.length, "lien")};
   }
-  const items = [], torrents = [];
+  const items = [], torrents = [], browserItems = [], torrentNames = {};
   let fullCount = 0;
   for (const rec of state.torrents.values()) {
     if (!ready(rec)) continue;
     if (rec.all) {
+      torrentNames[String(rec.info.id)] = rec.info.filename || "";
       torrents.push(String(rec.info.id));
       fullCount += 1;
     } else for (const index of rec.selected) {
       const f = rec.files?.[index];
-      if (f) items.push({source_link: f.source_link, filename: f.name, relative_dir: f.relative_dir || ""});
+      if (f) {
+        const item = {source_link: f.source_link, filename: f.name, relative_dir: f.relative_dir || ""};
+        items.push(item);
+        torrentNames[String(rec.info.id)] = rec.info.filename || "";
+        browserItems.push({...item, torrent: String(rec.info.id), size: Math.max(0,Number(f.size)||0)});
+      }
     }
   }
-  return {kind: "magnets", items, torrents, summary: [fullCount ? plural(fullCount, "torrent entier", "torrents entiers") : "", items.length ? plural(items.length, "fichier") : ""].filter(Boolean).join(" + ") || "0 fichier"};
+  return {kind: "magnets", items, torrents, browserItems, torrentNames, summary: [fullCount ? plural(fullCount, "torrent entier", "torrents entiers") : "", items.length ? plural(items.length, "fichier") : ""].filter(Boolean).join(" + ") || "0 fichier"};
 }
 function selectedTorrentDeletes() {
   // A partial file selection must never delete its entire parent torrent.
@@ -541,14 +549,15 @@ async function submitBatch() {
 }
 
 async function submitBrowser() {
-  if (!state.pendingBatch || state.submitting) return;
+  if (!state.pendingBatch || state.submitting || state.browserBusy) return;
   const batch = state.pendingBatch;
   state.submitting = true; $("folder-pc").disabled = true; $("folder-choose").disabled = true;
   $("folder-pc").textContent = "Préparation…";
   try {
-    const data = await jsonPost("/api/browser-downloads", {items: batch.items, torrents: batch.torrents});
+    const data = await jsonPost("/api/browser-downloads", {items: batch.browserItems || batch.items, torrents: batch.torrents, torrent_names: batch.torrentNames || {}});
     state.browserFiles = data.files || [];
-    state.browserSelection = new Set(state.browserFiles.map((_,i)=>i)); state.browserAnchor = null; state.browserBusy = false;
+    state.browserSelection = new Set(state.browserFiles.map((_,i)=>i)); state.browserAnchor = null; state.browserBusy = false; state.browserMode = "";
+    $("browser-progress").classList.add("hidden"); $("browser-progress-text").textContent = "";
     $("browser-files").innerHTML = state.browserFiles.map((f,i) => `<div class="browser-file" data-browser-row="${i}">${checkBox("Sélectionner " + f.name,'data-browser-check="' + i + '"')}<span class="grow"><strong>${esc(f.name)}</strong>${f.path ? `<small>${esc(f.path)}</small>` : ""}</span><a class="browser-download" href="${esc(f.url)}" download aria-label="Télécharger ${esc(f.name)}" title="Télécharger ce fichier">⇩</a></div>`).join("");
     syncBrowserChecks();
     $("browser-modal").classList.remove("hidden"); $("browser-modal").setAttribute("aria-hidden", "false");
@@ -560,26 +569,182 @@ async function submitBrowser() {
     $("folder-pc").disabled = false; $("folder-choose").disabled = !state.pickerValid; updateSelection();
   }
 }
+function browserDirectorySupported() {
+  return typeof window !== "undefined" && window.isSecureContext && typeof window.showDirectoryPicker === "function";
+}
 function closeBrowser() {
+  if (state.browserBusy && state.browserMode === "directory") return;
   state.browserRun++;
   $("browser-modal").classList.add("hidden"); $("browser-modal").setAttribute("aria-hidden", "true");
-  state.browserBusy = false;
-  $("browser-all").textContent = "⇩ Tout télécharger";
+  state.browserBusy = false; state.browserMode = "";
+  syncBrowserChecks();
+}
+function browserProgress(done, count, bytes, size, message = "") {
+  const panel = $("browser-progress"), bar = $("browser-progress-bar");
+  panel.classList.remove("hidden");
+  bar.max = size > 0 ? size : Math.max(1,count);
+  bar.value = size > 0 ? Math.min(bytes,size) : done;
+  $("browser-progress-text").textContent = message || `${done}/${count} fichier(s) · ${fmt(bytes)}${size ? " / " + fmt(size) : ""}`;
+}
+function selectedBrowserFiles() {
+  return state.browserFiles.filter((_,index)=>state.browserSelection.has(index));
+}
+async function availablePcName(directory, requested, file, reservations) {
+  // Cache the directory listing once, then check candidates individually.
+  // This avoids quadratic listings for torrents containing thousands of files.
+  let used = reservations.get(directory);
+  if (!used) {
+    used = new Set();
+    for await (const name of directory.keys()) used.add(name.toLowerCase());
+    reservations.set(directory,used);
+  }
+  let candidate = requested, index = 2;
+  const dot = file ? requested.lastIndexOf(".") : -1;
+  const stem = dot > 0 ? requested.slice(0,dot) : requested;
+  const extension = dot > 0 ? requested.slice(dot) : "";
+  while (true) {
+    if (!used.has(candidate.toLowerCase())) {
+      try { await directory.getFileHandle(candidate,{create:false}); }
+      catch (error) {
+        if (error.name === "NotFoundError") {
+          used.add(candidate.toLowerCase());
+          return candidate;
+        }
+        // TypeMismatchError means that a directory occupies this name.
+        if (error.name !== "TypeMismatchError") throw error;
+      }
+    }
+    candidate = `${stem} (${index++})${extension}`;
+  }
+}
+function checkedPcPath(file) {
+  const parts = file.path ? file.path.split("/") : [];
+  parts.push(file.name);
+  if (parts.some(part=>!part || part==="." || part===".." || part.includes("/") || /[\\<>:"|?*\x00-\x1f]/.test(part) || part.endsWith(".") || part.endsWith(" ")))
+    throw new Error("Nom de fichier ou de dossier invalide.");
+  return parts;
+}
+async function writeBrowserFile(root, directories, reservations, file, signal, onChunk) {
+  const parts = checkedPcPath(file), name = parts.pop();
+  let directory = root, prefix = "";
+  for (const part of parts) {
+    const parentKey = prefix;
+    prefix += "/" + part;
+    if (!directories.has(prefix)) {
+      // The first component gets a fresh name; deeper folders belong to it.
+      const unique = !parentKey ? await availablePcName(root,part,false,reservations) : part;
+      directories.set(prefix,await directory.getDirectoryHandle(unique,{create:true}));
+    }
+    directory = directories.get(prefix);
+  }
+  const response = await fetch(file.url,{cache:"no-store",signal});
+  if (!response.ok || response.status !== 200 || !response.body) {
+    let detail = "";
+    if (response.headers.get("content-type")?.includes("application/json")) {
+      try { detail = (await response.json()).error || ""; } catch {}
+    } else if (response.body) await response.body.cancel().catch(()=>{});
+    throw new Error(detail || "Téléchargement impossible (HTTP " + response.status + ").");
+  }
+  let writer, reader, created = "", written = 0;
+  try {
+    if (signal.aborted) throw new DOMException("Transfert annulé","AbortError");
+    const unique = await availablePcName(directory,name,true,reservations);
+    const handle = await directory.getFileHandle(unique,{create:true});
+    created = unique;
+    writer = await handle.createWritable();
+    reader = response.body.getReader();
+    const length = response.headers.get("content-length");
+    const encoding = response.headers.get("content-encoding");
+    const expected = length && (!encoding || encoding==="identity") ? Number(length) : null;
+    while (true) {
+      if (signal.aborted) throw new DOMException("Transfert annulé","AbortError");
+      const {done,value} = await reader.read();
+      if (done) break;
+      await writer.write(value);
+      written += value.byteLength;
+      onChunk(value.byteLength);
+    }
+    if (expected !== null && written !== expected) throw new Error("Transfert incomplet.");
+    if (signal.aborted) throw new DOMException("Transfert annulé","AbortError");
+    await writer.close();
+    writer = null;
+  } catch (error) {
+    if (writer) await writer.abort().catch(()=>{});
+    if (created) await directory.removeEntry(created).catch(()=>{});
+    throw error;
+  } finally {
+    if (reader) { await reader.cancel().catch(()=>{}); reader.releaseLock(); }
+    else if (response.body) await response.body.cancel().catch(()=>{});
+  }
 }
 async function downloadBrowserAll() {
   if (state.browserBusy || !state.browserSelection.size) return;
-  const run = ++state.browserRun;
-  state.browserBusy = true; syncBrowserChecks();
-  const anchors = [...$("browser-files").querySelectorAll("[data-browser-row]")].filter(row => state.browserSelection.has(Number(row.dataset.browserRow))).map(row=>row.querySelector("a"));
-  for (let i = 0; i < anchors.length; i++) {
-    if (run !== state.browserRun) return;
-    $("browser-all").textContent = `Envoi ${i+1}/${anchors.length}…`;
-    anchors[i].click();
-    await new Promise(resolve => setTimeout(resolve, 250));
+  if (!browserDirectorySupported()) return downloadBrowserZip();
+  const run = ++state.browserRun, files = selectedBrowserFiles();
+  const count = files.length, size = files.every(f=>f.size>0) ? files.reduce((total,f)=>total+f.size,0) : 0;
+  const controller = new AbortController();
+  state.browserBusy = true; state.browserMode = "directory"; state.browserAbort = controller; syncBrowserChecks();
+  let root, done = 0, bytes = 0, last = 0;
+  try {
+    // Must run in the click's user-activation context, before any network await.
+    root = await window.showDirectoryPicker({id:"debrid-magic-downloads",mode:"readwrite"});
+    const directories = new Map(), reservations = new Map();
+    browserProgress(done,count,bytes,size);
+    for (const file of files) {
+      await writeBrowserFile(root,directories,reservations,file,controller.signal,n=>{
+        bytes += n;
+        if (Date.now()-last >= 200) { last=Date.now(); browserProgress(done,count,bytes,size); }
+      });
+      done++;
+      state.browserSelection.delete(state.browserFiles.indexOf(file));
+      browserProgress(done,count,bytes,size);
+    }
+    browserProgress(done,count,bytes,size,`${done}/${count} fichier(s) téléchargé(s) · ${fmt(bytes)}`);
+    toast("Téléchargement terminé.");
+  } catch (error) {
+    if (!root && abortError(error)) return; // Closing the native dialog is not a failure.
+    const msg = abortError(error) || controller.signal.aborted ? "Transfert annulé." : "Échec : " + error.message;
+    browserProgress(done,count,bytes,size,`${msg} ${done}/${count} fichier(s) terminé(s).`);
+    toast(msg, !controller.signal.aborted);
+  } finally {
+    if (run === state.browserRun) {
+      state.browserBusy = false; state.browserMode = ""; state.browserAbort = null; syncBrowserChecks();
+    }
   }
-  if (run !== state.browserRun) return;
-  state.browserBusy = false; syncBrowserChecks();
-  toast("Demandes envoyées au navigateur. Vérifie ses téléchargements.");
+}
+async function downloadBrowserZip() {
+  if (state.browserBusy || !state.browserSelection.size) return;
+  const files = selectedBrowserFiles(), run = ++state.browserRun;
+  state.browserBusy = true; state.browserMode = "zip"; syncBrowserChecks();
+  try {
+    const data = await jsonPost("/api/browser-downloads/archive",{tokens:files.map(f=>f.token)});
+    if (run !== state.browserRun) return;
+    if (!/^\/api\/browser-downloads\/archive\/[A-Za-z0-9_-]+$/.test(data.url)) throw new Error("Lien d’archive invalide.");
+    const anchor = document.createElement("a");
+    anchor.href = data.url; anchor.download = data.name;
+    document.body.appendChild(anchor); anchor.click(); anchor.remove();
+    browserProgress(0,files.length,0,0,"Archive envoyée au navigateur…");
+    const started = Date.now();
+    while (run === state.browserRun) {
+      await new Promise(resolve=>setTimeout(resolve,1000));
+      if (run !== state.browserRun) return;
+      const progress = await api(data.url + "/status");
+      if (progress.state === "queued" && Date.now()-started > 120000) {
+        throw new Error("Le navigateur n’a pas encore lancé l’archive. Vérifie ses téléchargements.");
+      }
+      if (progress.state === "error" || progress.state === "cancelled") throw new Error(progress.error || "Archive interrompue.");
+      browserProgress(progress.done,progress.total,progress.bytes,progress.size);
+      if (progress.state === "complete") {
+        browserProgress(progress.total,progress.total,progress.bytes,progress.bytes,"Archive transférée · " + fmt(progress.bytes));
+        toast("Archive transmise au navigateur.");
+        return;
+      }
+    }
+  } catch (error) {
+    if (run === state.browserRun) { $("browser-progress-text").textContent = error.message; toast(error.message,true); }
+  } finally {
+    if (run === state.browserRun) { state.browserBusy = false; state.browserMode = ""; syncBrowserChecks(); }
+  }
 }
 
 const statusLabel = {active:"En cours", waiting:"En attente", paused:"En pause", complete:"Terminé", error:"Erreur", removed:"Arrêté"};
@@ -1155,8 +1320,21 @@ function syncBrowserChecks() {
   $("browser-select-all").indeterminate = count > 0 && count < total;
   $("browser-select-all").disabled = state.browserBusy || !total;
   $("browser-count").textContent = plural(count,"fichier sélectionné","fichiers sélectionnés");
+  const direct = browserDirectorySupported();
+  $("browser-all").classList.toggle("hidden",!direct);
   $("browser-all").disabled = state.browserBusy || !count;
-  if (!state.browserBusy) $("browser-all").textContent = count === total ? "⇩ Tout télécharger" : "⇩ Télécharger la sélection";
+  $("browser-zip").disabled = state.browserBusy || !count;
+  $("browser-zip").classList.toggle("success",!direct);
+  $("browser-zip").classList.toggle("secondary",direct);
+  $("browser-close").disabled = state.browserBusy && state.browserMode === "directory";
+  $("browser-stop").classList.toggle("hidden",!state.browserBusy || state.browserMode !== "directory");
+  $("browser-hint").textContent = direct
+    ? "Choisis un dossier sur ton PC, ou télécharge une archive ZIP unique."
+    : "Téléchargement groupé en ZIP. L’accès direct à un dossier nécessite Chrome ou Edge et HTTPS.";
+  $("browser-files").querySelectorAll(".browser-download").forEach(link=>{
+    link.setAttribute("aria-disabled",String(state.browserBusy));
+    link.tabIndex = state.browserBusy ? -1 : 0;
+  });
 }
 function selectBrowserRow(box, event, checkbox = false) {
   if (state.browserBusy || box.disabled) return;
@@ -1444,6 +1622,8 @@ $("move-create-form").onsubmit = event => { event.preventDefault(); createMoveFo
 $("move-choose").onclick = submitMove;
 $("browser-close").onclick = $("browser-backdrop").onclick = closeBrowser;
 $("browser-all").onclick = downloadBrowserAll;
+$("browser-zip").onclick = downloadBrowserZip;
+$("browser-stop").onclick = () => state.browserAbort?.abort();
 $("browser-select-all").onchange = event => {
   state.browserSelection = event.target.checked ? new Set(state.browserFiles.map((_,i)=>i)) : new Set();
   state.browserAnchor=null; syncBrowserChecks();
@@ -1455,7 +1635,7 @@ $("browser-files").addEventListener("change", event => {
   state.browserAnchor=rowKey(box); syncBrowserChecks();
 });
 $("browser-files").addEventListener("click", event => {
-  if (event.target.closest("a")) return;
+  if (event.target.closest("a")) { if (state.browserBusy) event.preventDefault(); return; }
   const box=event.target.closest("[data-browser-row]")?.querySelector("[data-browser-check]");
   if (!box || box.disabled) return;
   const checkbox=event.target===box;

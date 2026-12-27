@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.12
+
+- Téléchargement groupé sur PC : choix d’un dossier via Chrome/Edge en contexte sécurisé, avec arborescence et nom des torrents, suivi et annulation.
+- Alternative HTTP : une seule archive ZIP64 sans compression, générée en flux sans fichier temporaire serveur, avec le même classement.
+- Détection des conflits de noms et conservation des fichiers déjà présents.
+
 ## 0.5.11
 
 - Menu Liens débridés simplifié : uniquement les liens sauvegardés, avec téléchargement et suppression par lots.

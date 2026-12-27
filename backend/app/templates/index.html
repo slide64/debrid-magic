@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Debrid Magic</title>
-  <link rel="stylesheet" href="/static/style.css?v=0.5.11">
+  <link rel="stylesheet" href="/static/style.css?v=0.5.12">
 </head>
 <body>
 <div class="shell">
@@ -56,10 +56,18 @@
 <div id="browser-modal" class="modal hidden" aria-hidden="true">
   <div class="modal-backdrop" id="browser-backdrop"></div>
   <section class="modal-card" role="dialog" aria-modal="true" aria-labelledby="browser-title">
-    <div class="modal-head"><div><h2 id="browser-title">Télécharger sur ce PC</h2><p>Le navigateur télécharge directement les fichiers. Autorise les téléchargements multiples si nécessaire.</p></div><button id="browser-close" class="secondary">Fermer</button></div>
+    <div class="modal-head"><div><h2 id="browser-title">Télécharger sur ce PC</h2><p id="browser-hint"></p></div><button id="browser-close" class="secondary">Fermer</button></div>
     <div class="toolbar selection-toolbar"><label class="check-label"><input type="checkbox" class="select-check" id="browser-select-all"> Tout cocher</label><span id="browser-count" class="selection-count"></span></div>
     <div id="browser-files" class="browser-files"></div>
-    <div class="modal-footer"><button id="browser-all" class="success">⇩ Tout télécharger</button></div>
+    <div id="browser-progress" class="hidden browser-progress">
+      <progress id="browser-progress-bar" max="1" value="0" aria-label="Progression du téléchargement"></progress>
+      <p id="browser-progress-text" role="status" aria-live="polite"></p>
+    </div>
+    <div class="modal-footer">
+      <button id="browser-stop" class="danger hidden">Annuler le transfert</button>
+      <button id="browser-zip" class="secondary">⇩ Télécharger en ZIP</button>
+      <button id="browser-all" class="success">⇩ Télécharger dans un dossier</button>
+    </div>
   </section>
 </div>
 
@@ -91,6 +99,6 @@
   </section>
 </div>
 <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
-<script src="/static/app.js?v=0.5.11" defer></script>
+<script src="/static/app.js?v=0.5.12" defer></script>
 </body>
 </html>

@@ -262,3 +262,8 @@ button.success:hover:not(:disabled) { background:#166534; }
 .move-result-details summary{cursor:pointer;color:var(--muted)}
 .move-result-details ul{max-height:210px;overflow:auto;overflow-wrap:anywhere;margin:8px 0 0;padding-left:22px}
 .move-result-details li{padding:4px 0}
+
+.browser-progress{margin-top:14px}
+.browser-progress progress{width:100%;height:12px;accent-color:var(--green)}
+.browser-progress p{margin:6px 0;color:var(--muted);font-size:13px;overflow-wrap:anywhere}
+.browser-download[aria-disabled="true"]{opacity:.4;pointer-events:none}

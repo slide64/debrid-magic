@@ -413,3 +413,114 @@ test("link list has no history tabs or purge button and ignores old history-only
   assert.doesNotMatch(data.toolbar,/historique|history|source-tabs/i);
   assert.match(data.toolbar,/id="batch-delete"/);
 });
+
+test("PC batch captures torrent names and partial file metadata without altering server items",()=>{
+  const data=JSON.parse(evaluate(`(()=>{
+    state.route="magnets";
+    state.torrents=new Map([
+      ["42",{info:{id:42,statusCode:4,filename:"Mon torrent"},all:false,selected:new Set([0]),files:[{source_link:"https://example.com/a",name:"a.txt",relative_dir:"folder",size:9}]}],
+      ["43",{info:{id:43,statusCode:4,filename:"Autre"},all:true,selected:new Set()}]
+    ]);
+    return JSON.stringify(selectionBatch());
+  })()`));
+  assert.deepEqual(data.torrentNames,{"42":"Mon torrent","43":"Autre"});
+  assert.deepEqual(data.browserItems,[{source_link:"https://example.com/a",filename:"a.txt",relative_dir:"folder",torrent:"42",size:9}]);
+  assert.deepEqual(data.items,[{source_link:"https://example.com/a",filename:"a.txt",relative_dir:"folder"}]);
+  assert.deepEqual(data.torrents,["43"]);
+});
+
+class TestDirectory {
+  constructor() {this.entries=new Map();}
+  async *keys(){yield* this.entries.keys();}
+  async getDirectoryHandle(name,{create=false}={}){
+    let node=this.entries.get(name);
+    if(!node && create){node=new TestDirectory();this.entries.set(name,node);}
+    if(!node)throw new DOMException("missing","NotFoundError");
+    if(!(node instanceof TestDirectory))throw new DOMException("file","TypeMismatchError");
+    return node;
+  }
+  async getFileHandle(name,{create=false}={}){
+    let node=this.entries.get(name);
+    if(!node && create){node={chunks:[],closed:false,aborted:false};this.entries.set(name,node);}
+    if(!node)throw new DOMException("missing","NotFoundError");
+    if(node instanceof TestDirectory)throw new DOMException("folder","TypeMismatchError");
+    return {createWritable:async()=>({write:async data=>node.chunks.push(...data),close:async()=>{node.closed=true;},abort:async()=>{node.aborted=true;}})};
+  }
+  async removeEntry(name){this.entries.delete(name);}
+}
+
+function localDownloadContext(files,root){
+  const {ctx}=pickerContext([]);
+  ctx.DOMException=DOMException;
+  let pickCount=0; const paths=[],progress=[];
+  ctx.window={isSecureContext:true,showDirectoryPicker:async opts=>{pickCount++;assert.equal(opts.mode,"readwrite");return root;}};
+  ctx.fetch=async (url,options)=>{
+    paths.push(url);assert.ok(options.signal);
+    return new Response(new Uint8Array([1,2,3]),{headers:{"content-length":"3"}});
+  };
+  ctx.files=files;ctx.progress=progress;
+  vm.runInContext(`state.browserFiles=files; state.browserSelection=new Set(files.map((_,i)=>i));
+    syncBrowserChecks=()=>{}; browserProgress=(...args)=>progress.push(args); toast=()=>{};`,ctx);
+  return {ctx,paths,progress,picks:()=>pickCount};
+}
+
+test("one native folder picker writes a torrent hierarchy, without overwriting existing folders",async()=>{
+  const root=new TestDirectory();
+  const original=await root.getDirectoryHandle("Mon torrent",{create:true});
+  await original.getFileHandle("a.txt",{create:true});
+  const files=[{name:"a.txt",path:"Mon torrent",size:3,url:"/a"},
+               {name:"b.txt",path:"Mon torrent/Sous-dossier",size:3,url:"/b"}];
+  const {ctx,paths,progress,picks}=localDownloadContext(files,root);
+  await vm.runInContext("downloadBrowserAll()",ctx);
+  assert.equal(picks(),1);
+  assert.deepEqual(paths,["/a","/b"]);
+  assert.deepEqual(original.entries.get("a.txt").chunks,[]);
+  const target=root.entries.get("Mon torrent (2)");
+  assert.deepEqual(target.entries.get("a.txt").chunks,[1,2,3]);
+  assert.deepEqual(target.entries.get("Sous-dossier").entries.get("b.txt").chunks,[1,2,3]);
+  assert.equal(target.entries.get("a.txt").closed,true);
+  assert.deepEqual(Array.from(progress.at(-1).slice(0,4)),[2,2,6,6]);
+  assert.equal(vm.runInContext("state.browserSelection.size",ctx),0);
+});
+
+test("incomplete PC file is removed, prior successful file is kept",async()=>{
+  const root=new TestDirectory(),files=[{name:"a.txt",path:"Torrent",size:3,url:"/a"},{name:"b.txt",path:"Torrent",size:4,url:"/b"}];
+  const {ctx,progress}=localDownloadContext(files,root);
+  ctx.fetch=async url=>new Response(new Uint8Array([1,2,3]),{headers:{"content-length":url==="/a"?"3":"4"}});
+  await vm.runInContext("downloadBrowserAll()",ctx);
+  const target=root.entries.get("Torrent");
+  assert.equal(target.entries.get("a.txt").closed,true);
+  assert.equal(target.entries.has("b.txt"),false);
+  assert.deepEqual(Array.from(progress.at(-1).slice(0,2)),[1,2]);
+  assert.equal(vm.runInContext("state.browserSelection.has(1)",ctx),true);
+});
+
+test("PC directory picker cancellation does not trigger a transfer",async()=>{
+  const {ctx,paths}=localDownloadContext([{name:"a",path:"Torrent",url:"/a"}],new TestDirectory());
+  ctx.window.showDirectoryPicker=async()=>{throw new DOMException("cancelled","AbortError");};
+  await vm.runInContext("downloadBrowserAll()",ctx);
+  assert.deepEqual(paths,[]);
+  assert.equal(vm.runInContext("state.browserBusy",ctx),false);
+  assert.equal(vm.runInContext("state.browserSelection.size",ctx),1);
+});
+
+test("HTTP group download launches one ZIP and sends only selected file tokens",async()=>{
+  const {ctx}=pickerContext([]);
+  const requests=[],clicks=[];
+  ctx.window={isSecureContext:false};
+  ctx.setTimeout=callback=>callback();
+  ctx.document.createElement=()=>({click(){clicks.push({href:this.href,download:this.download});},remove(){}});
+  ctx.document.body={appendChild(){}};
+  ctx.fetch=async (url,options)=>{
+    requests.push({url,body:options?.body ? JSON.parse(options.body) : null});
+    const data=url.endsWith("/status")?{ok:true,state:"complete",bytes:3,done:1,total:1,size:3}:{ok:true,name:"Torrent.zip",url:"/api/browser-downloads/archive/abcd"};
+    return {ok:true,json:async()=>data};
+  };
+  await vm.runInContext(`(async()=>{
+    state.browserFiles=[{token:"one"},{token:"two"}];state.browserSelection=new Set([1]);
+    syncBrowserChecks=()=>{};browserProgress=()=>{};toast=()=>{};
+    await downloadBrowserAll();
+  })()`,ctx);
+  assert.deepEqual(requests,[{url:"/api/browser-downloads/archive",body:{tokens:["two"]}},{url:"/api/browser-downloads/archive/abcd/status",body:null}]);
+  assert.deepEqual(clicks,[{href:"/api/browser-downloads/archive/abcd",download:"Torrent.zip"}]);
+});
