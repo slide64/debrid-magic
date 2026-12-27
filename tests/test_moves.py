@@ -3,6 +3,7 @@ import errno
 import os
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -52,6 +53,61 @@ class MoveTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code,202,response.text)
         await asyncio.wait_for(router.move_task,5)
         return (await self.client.get("/api/storage/move-status")).json()["job"]
+
+    async def test_extract_batch_to_chosen_storage(self):
+        for name in ("Album","Film"):
+            with zipfile.ZipFile(self.data/(name+".zip"),"w") as archive:
+                archive.writestr("video.txt",name.encode())
+        res = await self.client.post("/api/storage/extract-batch",json={"paths":[self.a+"/Album.zip",self.a+"/Film.zip"],"destination":self.b})
+        self.assertEqual(res.status_code,202)
+        self.assertEqual(res.json()["job"]["operation"],"extract")
+        await asyncio.wait_for(router.move_task,5)
+        job = (await self.client.get("/api/storage/move-status")).json()["job"]
+        self.assertEqual(job["error"],"")
+        self.assertEqual(job["failed"],[])
+        self.assertEqual(len(job["moved"]),2)
+        for name in ("Album","Film"):
+            self.assertEqual((self.dest/name/"video.txt").read_bytes(),name.encode())
+            self.assertTrue((self.data/(name+".zip")).exists())
+
+    async def test_extract_same_parent_allows_creation_and_collision_refusal(self):
+        source = self.data/"Album.zip"
+        with zipfile.ZipFile(source,"w") as archive:
+            archive.writestr("video.txt",b"data")
+        for attempt in range(2):
+            res = await self.client.post("/api/storage/extract-batch",json={"paths":[self.a+"/Album.zip"],"destination":self.a})
+            self.assertEqual(res.status_code,202)
+            await asyncio.wait_for(router.move_task,5)
+            job = (await self.client.get("/api/storage/move-status")).json()["job"]
+            if attempt == 0:
+                self.assertEqual(job["error"],"")
+                self.assertEqual(job["failed"],[])
+            else:
+                self.assertIn("déjà",job["error"])
+        self.assertEqual((self.data/"Album/video.txt").read_bytes(),b"data")
+        self.assertTrue(source.exists())
+
+    async def test_active_archive_not_extracted(self):
+        source = self.data/"active.zip"
+        with zipfile.ZipFile(source,"w") as archive: archive.writestr("video.txt",b"data")
+        self.aria.return_value = [{"status":"active","files":[{"path":str(source)}]}]
+        res = await self.client.post("/api/storage/extract-batch",json={"paths":[self.a+"/active.zip"],"destination":self.b})
+        self.assertEqual(res.status_code,202)
+        await asyncio.wait_for(router.move_task,5)
+        job = (await self.client.get("/api/storage/move-status")).json()["job"]
+        self.assertIn("téléchargement",job["error"])
+        self.assertFalse((self.dest/"active").exists())
+        self.assertTrue(source.exists())
+
+    async def test_extraction_rejects_non_archive_and_legacy_destination(self):
+        source = self.data/"file.txt"; source.write_text("test")
+        for dest in (self.b,""):
+            res = await self.client.post("/api/storage/extract-batch",json={"paths":[self.a+"/file.txt"],"destination":dest})
+            self.assertEqual(res.status_code,202)
+            await asyncio.wait_for(router.move_task,5)
+            job = (await self.client.get("/api/storage/move-status")).json()["job"]
+            self.assertTrue(job["error"])
+        self.assertTrue(source.exists())
 
     async def test_file_and_folder_batch_deduplicates_children(self):
         (self.data/"Album").mkdir()

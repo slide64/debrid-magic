@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 from app.db.database import connect
 from app.services.storage import storage
 from app.services.moves import plan_moves, move_entry, contains
+from app.services.archives import plan_extractions, extract_archive
 from app.providers.aria2 import aria2
 from app.services.downloads import list_queue
 from app.services.locations import get_location, location_root, location_lock
@@ -196,10 +197,43 @@ async def run_move(request: MoveBatchRequest, job: dict) -> None:
 async def move_batch(request: MoveBatchRequest) -> JSONResponse:
     global move_status, move_task
     if move_task and not move_task.done():
-        return JSONResponse({"ok": False, "error": "Un déplacement est déjà en cours."}, status_code=409)
-    move_status = {"id": uuid.uuid4().hex, "state": "running", "total": len(request.paths),
+        return JSONResponse({"ok": False, "error": "Une opération de fichiers est déjà en cours."}, status_code=409)
+    move_status = {"id": uuid.uuid4().hex, "operation": "move", "state": "running", "total": len(request.paths),
                    "current": "", "destination": request.destination, "moved": [], "failed": [], "error": ""}
     move_task = asyncio.create_task(run_move(request, move_status))
+    return JSONResponse({"ok": True, "job": move_status}, status_code=202)
+
+
+async def run_extraction(request: MoveBatchRequest, job: dict) -> None:
+    try:
+        async with location_lock:
+            plans = await asyncio.to_thread(plan_extractions, request.paths, request.destination)
+            # All archive volumes must be fully downloaded before reading.
+            await guard_deletion([(path, part) for path, parts, _, _, _ in plans for part in parts], aliases=True)
+            job["total"] = len(plans)
+            for path, parts, fmt, target, protect in plans:
+                job["current"] = path
+                try:
+                    await asyncio.to_thread(extract_archive, parts, fmt, target, protect)
+                    job["moved"].append(path)  # shared completion list, kept for API compatibility
+                except Exception as exc:
+                    job["failed"].append({"path": path, "error": str(exc)})
+    except Exception as exc:
+        job["error"] = str(exc)
+    finally:
+        job["current"] = ""
+        job["state"] = "done"
+
+
+@router.post("/extract-batch")
+async def extract_batch(request: MoveBatchRequest) -> JSONResponse:
+    global move_status, move_task
+    if move_task and not move_task.done():
+        return JSONResponse({"ok": False, "error": "Une opération de fichiers est déjà en cours."}, status_code=409)
+    move_status = {"id": uuid.uuid4().hex, "operation": "extract", "state": "running",
+                   "total": len(request.paths), "current": "", "destination": request.destination,
+                   "moved": [], "failed": [], "error": ""}
+    move_task = asyncio.create_task(run_extraction(request, move_status))
     return JSONResponse({"ok": True, "job": move_status}, status_code=202)
 
 

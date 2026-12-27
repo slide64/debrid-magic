@@ -10,7 +10,7 @@ const state = {
   explorerRequest: null, pickerRequest: null, pickerPath: "", pickerValid: false,
   pendingBatch: null, submitting: false, confirmResolve: null,
   selectionAnchor: null, downloadSelection: new Set(), downloadItems: new Map(), downloadBusy: false,
-  movePaths: null, movePath: "", moveValid: false, moveRequest: null, moveFolderReady: false, moveCreating: null, moveJob: null, movePolling: false, moveDismissed: null,
+  movePaths: null, moveMode: "move", movePath: "", moveValid: false, moveRequest: null, moveFolderReady: false, moveCreating: null, moveJob: null, movePolling: false, moveDismissed: null,
   torrents: new Map(), torrentAt: 0, torrentFilter: "",
   links: [], linkAt: 0, linkSelection: new Set(), linkFilter: "", linkSource: "all", linkWarnings: [],
   dashboard: null, dashboardAt: 0, toastTimer: null,
@@ -634,7 +634,7 @@ function entryIcon(entry) {
   const e = String(entry.extension || "").toLowerCase();
   if (["iso","img","bin","cue"].includes(e)) return "💿";
   if (["mkv","mp4","avi","mov"].includes(e)) return "🎬";
-  if (["zip","rar","7z","gz"].includes(e)) return "🗜";
+  if (isArchiveName(entry.name)) return "🗜";
   if (["mp3","flac","wav","m4a"].includes(e)) return "🎵";
   return "▤";
 }
@@ -699,6 +699,15 @@ function explorerRows(entries) {
     </article>`;
   }).join("") || '<div class="empty explorer-empty">Ce dossier est vide.</div>';
 }
+function isArchiveName(name) {
+  return /(?:\.part\d+\.rar|\.(?:7z|zip)\.\d{3,}|\.r\d{2}|\.(?:zip|rar|7z|tar|tgz|tbz|tbz2|txz|tzst|gz|bz2|xz)|\.tar\.zst)$/i.test(String(name || ""));
+}
+function selectedArchives() {
+  return [...state.explorerSelection].filter(path => {
+    const entry = state.explorerNodes.get(path)?.entry;
+    return entry?.type === "file" && isArchiveName(entry.name);
+  });
+}
 function syncExplorerChecks() {
   const partial = new Set();
   for (const path of state.explorerSelection) {
@@ -719,6 +728,7 @@ function syncExplorerChecks() {
   if ($("explorer-count")) $("explorer-count").textContent = count ? plural(count, "élément sélectionné", "éléments sélectionnés") : "0 sélection";
   if ($("explorer-delete")) $("explorer-delete").disabled = !count || state.explorerBusy || state.moveJob?.state === "running";
   if ($("explorer-move")) $("explorer-move").disabled = !count || state.explorerBusy || state.moveJob?.state === "running";
+  if ($("explorer-extract")) $("explorer-extract").disabled = !selectedArchives().length || state.explorerBusy || state.moveJob?.state === "running";
   if ($("explorer-rename")) $("explorer-rename").disabled = count !== 1 || state.explorerBusy || state.moveJob?.state === "running";
   if ($("explorer-clear")) $("explorer-clear").disabled = !count || state.explorerBusy;
   if ($("explorer-all")) {
@@ -758,7 +768,7 @@ async function toggleExplorerDirectory(path, retry = false) {
 }
 async function storageView(path = "", scope = state.scope) {
   if (!alive(scope) || state.route !== "storage") return;
-  setHeader("Explorateur", "Créer, renommer, déplacer et supprimer. Sélection : clic, Ctrl ou Maj.");
+  setHeader("Explorateur", "Créer, renommer, déplacer, décompresser et supprimer. Sélection : clic, Ctrl ou Maj.");
   state.selectionAnchor = null;
   state.explorerRequest?.abort(); const controller = new AbortController(); state.explorerRequest = controller;
   state.explorerNodes = new Map(); state.explorerRoots = []; state.explorerSelection = new Set(); state.explorerBusy = false;
@@ -788,6 +798,7 @@ async function storageView(path = "", scope = state.scope) {
       <button class="danger" id="explorer-delete" disabled>Supprimer</button>
       <button class="secondary" id="explorer-rename" disabled>Renommer</button>
       <button id="explorer-move" disabled>↪ Déplacer</button>
+      <button id="explorer-extract" class="secondary" disabled>▤ Décompresser</button>
       <span class="muted" id="explorer-move-status"></span>
       <label class="check-label">${checkBox("Tout sélectionner", 'id="explorer-all"')} Tout cocher</label>
       <span class="selection-count" id="explorer-count">0 sélection</span>
@@ -1109,7 +1120,7 @@ function moveFolderAllowed(path, paths = state.movePaths || []) {
   return isNamedDestination(path) && !paths.some(source => path === source || path.startsWith(source + "/"));
 }
 function moveDestinationAllowed(path, paths = state.movePaths || []) {
-  return moveFolderAllowed(path, paths) && !paths.some(source => path === parentPath(source));
+  return moveFolderAllowed(path, paths) && (state.moveMode === "extract" || !paths.some(source => path === parentPath(source)));
 }
 function syncMovePicker() {
   const creating = !!state.moveRequest && state.moveCreating === state.moveRequest;
@@ -1118,12 +1129,17 @@ function syncMovePicker() {
   $("move-create-button").disabled = !state.moveFolderReady || creating;
   $("move-choose").disabled = !state.moveValid || creating;
 }
-async function openMovePicker() {
+async function openMovePicker(mode = "move") {
   if (state.explorerBusy || !state.explorerSelection.size || state.moveJob?.state === "running") return;
-  if (state.explorerSelection.size > 1000) return toast("Sélectionne au maximum 1000 éléments.",true);
-  state.movePaths = [...state.explorerSelection];
+  const paths = mode === "extract" ? selectedArchives() : [...state.explorerSelection];
+  if (!paths.length) return;
+  if (paths.length > 1000) return toast("Sélectionne au maximum 1000 éléments.",true);
+  state.moveMode = mode;
+  state.movePaths = paths;
   $("move-folder-name").value = "";
-  $("move-summary").textContent = plural(state.movePaths.length,"élément à déplacer","éléments à déplacer");
+  $("move-title").textContent = mode === "extract" ? "Décompresser vers…" : "Déplacer vers…";
+  $("move-summary").textContent = mode === "extract" ? plural(paths.length,"archive sélectionnée","archives sélectionnées") : plural(paths.length,"élément à déplacer","éléments à déplacer");
+  $("move-choose").textContent = mode === "extract" ? "▤ Décompresser ici" : "↪ Déplacer ici";
   $("move-modal").classList.remove("hidden"); $("move-modal").setAttribute("aria-hidden","false");
   await browseMove(state.folder);
 }
@@ -1147,7 +1163,7 @@ async function browseMove(path) {
     state.moveFolderReady = moveFolderAllowed(path);
     state.moveValid = moveDestinationAllowed(path);
     syncMovePicker();
-    $("move-hint").textContent = state.moveValid ? "Aucun fichier existant ne sera écrasé." : "Choisis un autre dossier de destination.";
+    $("move-hint").textContent = state.moveValid ? (state.moveMode === "extract" ? "Un dossier par archive sera créé. Les archives originales seront conservées." : "Aucun fichier existant ne sera écrasé.") : "Choisis un autre dossier de destination.";
     $("move-list").innerHTML = (data.folders || []).map(folder => `<button class="folder-card" data-move-path="${esc(folder.path)}" ${state.movePaths.some(source => folder.path === source || folder.path.startsWith(source+"/")) ? "disabled" : ""}><span>📁</span><strong>${esc(folder.name)}</strong></button>`).join("") || '<div class="empty">Aucun sous-dossier.</div>';
   } catch(error) {
     if (state.moveRequest !== controller || !state.movePaths || abortError(error)) return;
@@ -1183,19 +1199,20 @@ function closeMovePicker() {
 }
 async function submitMove() {
   if (!state.movePaths || !state.moveValid || state.moveCreating === state.moveRequest || state.moveJob?.state === "running") return;
-  const paths = state.movePaths, destination = state.movePath;
-  if (!(await askConfirm("Déplacer " + plural(paths.length,"élément") + " ?", paths.slice(0,5).map(visiblePath).join("\n") + (paths.length > 5 ? "\n…" : "") + "\n\nVers : " + visiblePath(destination) + "\nAucun écrasement de fichier."))) return;
+  const paths = state.movePaths, destination = state.movePath, extracting = state.moveMode === "extract";
+  if (!(await askConfirm((extracting ? "Décompresser " + plural(paths.length,"archive") : "Déplacer " + plural(paths.length,"élément")) + " ?", paths.slice(0,5).map(visiblePath).join("\n") + (paths.length > 5 ? "\n…" : "") + "\n\nVers : " + visiblePath(destination) + (extracting ? "\nUn dossier par archive ; les originaux seront conservés." : "\nAucun écrasement de fichier.")))) return;
   if (state.movePaths !== paths || state.movePath !== destination) return;
   $("move-choose").disabled = true;
   try {
-    const data = await jsonPost("/api/storage/move-batch",{paths,destination});
+    const data = await jsonPost(extracting ? "/api/storage/extract-batch" : "/api/storage/move-batch",{paths,destination});
     state.moveJob = data.job; closeMovePicker(); renderMoveStatus();
-    toast("Déplacement en cours…"); pollMove();
+    toast(extracting ? "Décompression en cours…" : "Déplacement en cours…"); pollMove();
   } catch(error) { toast(error.message,true); if (state.movePaths === paths) $("move-choose").disabled = !state.moveValid; }
 }
 function moveResultSummary(job) {
-  if (job.error) return "Déplacement refusé";
-  const moved = plural(job.moved.length,"élément déplacé","éléments déplacés");
+  const extracting = job.operation === "extract";
+  if (job.error) return extracting ? "Décompression refusée" : "Déplacement refusé";
+  const moved = extracting ? plural(job.moved.length,"archive décompressée","archives décompressées") : plural(job.moved.length,"élément déplacé","éléments déplacés");
   return job.failed.length ? moved + " · " + plural(job.failed.length,"échec") : moved;
 }
 function moveResultHtml(job) {
@@ -1206,8 +1223,8 @@ function moveResultHtml(job) {
     </div>`;
 }
 function renderMoveStatus() {
-  const job = state.moveJob, running = job?.state === "running";
-  if ($("explorer-move-status")) $("explorer-move-status").textContent = running ? "Déplacement en cours : " + (job.moved.length + job.failed.length) + "/" + job.total : "";
+  const job = state.moveJob, running = job?.state === "running", extracting = job?.operation === "extract";
+  if ($("explorer-move-status")) $("explorer-move-status").textContent = running ? (extracting ? "Décompression en cours : " : "Déplacement en cours : ") + (job.moved.length + job.failed.length) + "/" + job.total : "";
   const result = $("explorer-move-result");
   if (result) {
     const show = job?.state === "done" && state.moveDismissed !== job.id;
@@ -1217,7 +1234,7 @@ function renderMoveStatus() {
       result.dataset.jobId = job.id;
     }
   }
-  if ($("global-move-status")) { $("global-move-status").classList.toggle("hidden",!running); $("global-move-status").textContent = running ? "↪ " + visiblePath(job.current || job.destination) + " · " + (job.moved.length + job.failed.length) + "/" + job.total : ""; }
+  if ($("global-move-status")) { $("global-move-status").classList.toggle("hidden",!running); $("global-move-status").textContent = running ? (extracting ? "▤ " : "↪ ") + visiblePath(job.current || job.destination) + " · " + (job.moved.length + job.failed.length) + "/" + job.total : ""; }
   if (state.route === "storage") syncExplorerChecks();
 }
 async function pollMove(initial = false) {
@@ -1232,10 +1249,10 @@ async function pollMove(initial = false) {
       toast(moveResultSummary(job) + (error ? " — voir les détails dans l’explorateur." : ""),error);
       if (state.route === "storage") storageView(state.folder,state.scope);
     } else if (!initial && previous?.state === "running" && !state.moveJob) {
-      toast("Le serveur a redémarré pendant le déplacement. Vérifie la source et la destination.",true);
+      toast("Le serveur a redémarré pendant l’opération. Vérifie la source et la destination.",true);
     }
   } catch(error) {
-    if (state.moveJob?.state === "running") toast("Suivi du déplacement momentanément indisponible.",true);
+    if (state.moveJob?.state === "running") toast("Suivi de l’opération momentanément indisponible.",true);
   } finally {
     state.movePolling = false;
     if (state.moveJob?.state === "running") setTimeout(pollMove,1800);
@@ -1261,6 +1278,7 @@ app.addEventListener("click", event => {
     if (button.hasAttribute("data-explorer-open")) return storageView(button.dataset.explorerOpen);
     if (button.id === "explorer-clear") { state.selectionAnchor = null; state.explorerSelection.clear(); return syncExplorerChecks(); }
     if (button.id === "explorer-move") return openMovePicker();
+    if (button.id === "explorer-extract") return openMovePicker("extract");
     if (button.id === "move-dismiss") { state.moveDismissed = state.moveJob?.id; return renderMoveStatus(); }
     if (button.id === "download-clear") { state.selectionAnchor = null; state.downloadSelection.clear(); return syncDownloadChecks(); }
     if (button.dataset.batchAction) return performDownloadBatch(button.dataset.batchAction);

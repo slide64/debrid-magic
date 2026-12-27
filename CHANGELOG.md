@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.9
+
+- Décompression individuelle ou groupée dans l’explorateur : choix du dossier et suivi serveur, archives originales conservées.
+- Lecture ZIP, 7z, RAR, TAR et compressions courantes via libarchive ; détection des volumes numérotés et protection des chemins, doublons et espace disque.
+
 ## 0.5.8
 
 - Correction de l’erreur 22 (EINVAL) sur les volumes ne prenant pas en charge le renommage atomique sans écrasement. Repli sécurisé par lien physique ou copie exclusive vérifiée.

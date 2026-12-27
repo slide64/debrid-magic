@@ -1,6 +1,6 @@
 [![Developed with ChatGPT](https://img.shields.io/badge/Developed%20with-ChatGPT-10A37F)](https://chatgpt.com/)
 
-# Debrid Magic v0.5.8
+# Debrid Magic v0.5.9
 
 Gestionnaire de téléchargements Docker pour AllDebrid. Interface web, téléchargement autonome avec aria2 et choix du dossier de destination.
 
@@ -11,7 +11,7 @@ Gestionnaire de téléchargements Docker pour AllDebrid. Interface web, téléch
 - Sélecteur de destination avec les derniers dossiers utilisés.
 - File de préparation persistante : les liens sont débridés côté serveur et transmis à aria2 en arrière-plan.
 - Téléchargements côté serveur via aria2 et tableau de bord.
-- Explorateur des fichiers et dossiers : arborescence déroulante, création, renommage, déplacement et suppression par lots avec confirmation.
+- Explorateur des fichiers et dossiers : arborescence déroulante, création, renommage, déplacement, décompression et suppression par lots avec confirmation.
 - Historique persistant dans SQLite.
 
 ## Installation
@@ -62,7 +62,8 @@ docker compose up -d
   ou de déplacer/supprimer la sélection après confirmation.
 - **Déplacer** permet de choisir un dossier du stockage actuel ou d’un autre stockage nommé. Aucun fichier existant n’est écrasé. Le renommage atomique est privilégié ; sur un volume qui ne le prend pas en charge, un lien physique sans écrasement ou une copie exclusive est utilisé. En cas de copie, l’inventaire et les tailles sont vérifiés ainsi que l’absence de modification de la source, avant suppression de l’original. Si le volume ne permet pas la publication atomique, une copie en cours peut être visible à destination ; en cas d’interruption, vérifie les deux emplacements avant de relancer.
 - Dans la fenêtre **Déplacer**, crée un nouveau dossier avec **Créer ici** ; le sélecteur ouvre automatiquement ce dossier, puis **Déplacer ici** confirme la destination.
-- Le déplacement continue côté serveur pendant la navigation. Évite de reconstruire le conteneur pendant un déplacement ; après une interruption, vérifie les deux emplacements avant de relancer. Les nouveaux téléchargements attendent la fin du déplacement pour leur préparation.
+- **Décompresser** : sélectionne un ou plusieurs fichiers d’archive, choisis le stockage et le dossier de destination. Chaque archive est extraite dans un nouveau sous-dossier portant son nom ; les originaux sont conservés. Formats : ZIP, 7z, RAR, TAR (y compris gzip, bzip2, xz, zstd), gzip/bzip2/xz seuls. Les parties numérotées sont recherchées dans le même dossier ; la prise en charge des variantes RAR dépend de libarchive. Les archives protégées par mot de passe, les liens, les chemins dangereux, les archives incomplètes ou corrompues sont refusés. Aucun écrasement ; une réserve d’espace de 64 Mio est maintenue. Une extraction interrompue par un redémarrage peut laisser un dossier partiel.
+- Le déplacement ou la décompression continue côté serveur pendant la navigation. Évite de reconstruire le conteneur pendant un déplacement ; après une interruption, vérifie les deux emplacements avant de relancer. Les nouveaux téléchargements attendent la fin du déplacement pour leur préparation.
 - Les téléchargements actifs et les points de montage imbriqués sont protégés.
 - Le thème clair est utilisé par défaut ; le thème sombre est disponible via
   le bouton en haut de page.

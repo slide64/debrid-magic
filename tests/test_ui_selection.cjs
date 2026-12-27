@@ -309,3 +309,45 @@ test("failed batch result is concise and detailed paths remain in a collapsed li
   assert.ok(data.html.includes("&lt;Invalid&gt;"));
   assert.ok(!data.html.includes("<Invalid>"));
 });
+test("archive actions apply only to selected archive files, not folders or videos", () => {
+  const result=evaluate(`(() => {
+    const entries=[{path:"a",name:"Movie.RAR",type:"file"},{path:"b",name:"pack.7z.002",type:"file"},{path:"c",name:"episode.mkv",type:"file"},{path:"d",name:"Folder.zip",type:"directory"},{path:"e",name:"data.tar.zst",type:"file"}];
+    state.explorerNodes=new Map();
+    registerExplorerEntries(entries);
+    state.explorerSelection=new Set(entries.map(entry=>entry.path));
+    return JSON.stringify(selectedArchives());
+  })()`);
+  assert.deepEqual(JSON.parse(result),["a","b","e"]);
+});
+test("extract picker defaults to same folder, creates archive folders and retains selection", async () => {
+  const {ctx,element}=pickerContext([legacy,namedA,namedB]);
+  await vm.runInContext(`(async()=>{await loadLocations();state.folder="${films}";state.explorerSelection=new Set(["${films}/test.zip"]);registerExplorerEntries([{path:"${films}/test.zip",name:"test.zip",type:"file"}]);await openMovePicker("extract");})()`,ctx);
+  assert.equal(element("move-title").textContent,"Décompresser vers…");
+  assert.equal(element("move-choose").textContent,"▤ Décompresser ici");
+  assert.equal(element("move-choose").disabled,false);
+  assert.ok(element("move-hint").textContent.includes("origin"));
+  assert.equal(vm.runInContext("state.movePaths[0]",ctx),films+"/test.zip");
+});
+test("extraction uses distinct endpoint and a compact result message", async () => {
+  const {ctx}=pickerContext([legacy,namedA,namedB]);
+  const originalFetch=ctx.fetch;
+  let captured;
+  ctx.fetch=async (url,options)=>{
+    if(url==="/api/storage/extract-batch"){
+      const body=JSON.parse(options.body); captured={url,body};
+      return {ok:true,json:async()=>({ok:true,job:{id:"1",state:"running",operation:"extract",total:1,moved:[],failed:[],current:"",destination:body.destination}})};
+    }
+    return originalFetch(url,options);
+  };
+  const result=await vm.runInContext(`(async()=>{
+    await loadLocations();state.folder="${films}";state.explorerSelection=new Set(["${films}/test.zip"]);registerExplorerEntries([{path:"${films}/test.zip",name:"test.zip",type:"file"}]);
+    await openMovePicker("extract");
+    askConfirm=async()=>true;
+    renderMoveStatus=()=>{};toast=()=>{};pollMove=()=>{};
+    await submitMove();
+    return moveResultSummary({operation:"extract",moved:["x"],failed:[],error:""});
+  })()`,ctx);
+  assert.equal(captured.url,"/api/storage/extract-batch");
+  assert.equal(captured.body.destination,films);
+  assert.equal(result,"1 archive décompressée");
+});
