@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Debrid Magic</title>
-  <link rel="stylesheet" href="/static/style.css?v=0.5.5">
+  <link rel="stylesheet" href="/static/style.css?v=0.5.6">
 </head>
 <body>
 <div class="shell">
@@ -25,6 +25,7 @@
       <div><h1 id="view-title">Tableau de bord</h1><p id="view-subtitle">Vue d’ensemble du service.</p></div>
       <div class="topbar-actions"><button id="theme-toggle" class="secondary" aria-pressed="false">☾ Thème sombre</button><button id="refresh-view" class="secondary">↻ Actualiser</button></div>
     </header>
+    <div id="global-move-status" class="notice move-progress hidden" role="status" aria-live="polite"></div>
     <main id="app"><div class="loading">Chargement…</div></main>
   </section>
 </div>
@@ -56,8 +57,22 @@
   <div class="modal-backdrop" id="browser-backdrop"></div>
   <section class="modal-card" role="dialog" aria-modal="true" aria-labelledby="browser-title">
     <div class="modal-head"><div><h2 id="browser-title">Télécharger sur ce PC</h2><p>Le navigateur télécharge directement les fichiers. Autorise les téléchargements multiples si nécessaire.</p></div><button id="browser-close" class="secondary">Fermer</button></div>
+    <div class="toolbar selection-toolbar"><label class="check-label"><input type="checkbox" class="select-check" id="browser-select-all"> Tout cocher</label><span id="browser-count" class="selection-count"></span></div>
     <div id="browser-files" class="browser-files"></div>
     <div class="modal-footer"><button id="browser-all" class="success">⇩ Tout télécharger</button></div>
+  </section>
+</div>
+
+<div id="move-modal" class="modal hidden" aria-hidden="true">
+  <div class="modal-backdrop" id="move-backdrop"></div>
+  <section class="modal-card" role="dialog" aria-modal="true" aria-labelledby="move-title">
+    <div class="modal-head"><div><h2 id="move-title">Déplacer vers…</h2><p id="move-summary"></p></div><button class="secondary" id="move-close">Fermer</button></div>
+    <div id="move-locations" class="location-chips"></div>
+    <div class="folder-toolbar"><button class="secondary" id="move-parent">↑ Parent</button><div id="move-crumbs" class="breadcrumbs"></div></div>
+    <div id="move-current" class="folder-current"></div>
+    <div id="move-list" class="folder-list"></div>
+    <p id="move-hint" class="muted"></p>
+    <div class="modal-footer"><button id="move-cancel" class="secondary">Annuler</button><button id="move-choose" disabled>↪ Déplacer ici</button></div>
   </section>
 </div>
 
@@ -72,6 +87,6 @@
   </section>
 </div>
 <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
-<script src="/static/app.js?v=0.5.5" defer></script>
+<script src="/static/app.js?v=0.5.6" defer></script>
 </body>
 </html>

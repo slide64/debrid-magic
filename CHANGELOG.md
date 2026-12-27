@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.6
+
+- Déplacement groupé de fichiers et dossiers entre stockages locaux nommés, sans écrasement, avec confirmation et suivi en arrière-plan.
+- Clic, Ctrl+clic, Maj+clic et cases à cocher dans les listes de fichiers et téléchargements.
+- Actions groupées compatibles dans Téléchargements et sélection dans la liste de téléchargement PC.
+- Protection des fichiers actifs et des racines de stockage pendant un déplacement.
+
 ## 0.5.5
 
 - Explorateur : arborescence déroulante chargée à la demande, cases à cocher, renommage et suppression groupée avec confirmation.

@@ -1,6 +1,6 @@
 [![Developed with ChatGPT](https://img.shields.io/badge/Developed%20with-ChatGPT-10A37F)](https://chatgpt.com/)
 
-# Debrid Magic v0.5.5
+# Debrid Magic v0.5.6
 
 Gestionnaire de téléchargements Docker pour AllDebrid. Interface web, téléchargement autonome avec aria2 et choix du dossier de destination.
 
@@ -11,7 +11,7 @@ Gestionnaire de téléchargements Docker pour AllDebrid. Interface web, téléch
 - Sélecteur de destination avec les derniers dossiers utilisés.
 - File de préparation persistante : les liens sont débridés côté serveur et transmis à aria2 en arrière-plan.
 - Téléchargements côté serveur via aria2 et tableau de bord.
-- Explorateur des fichiers et dossiers : arborescence déroulante, création, renommage et suppression par lots avec confirmation.
+- Explorateur des fichiers et dossiers : arborescence déroulante, création, renommage, déplacement et suppression par lots avec confirmation.
 - Historique persistant dans SQLite.
 
 ## Installation
@@ -53,12 +53,15 @@ docker compose up -d
 
 ## Explorateur
 
-- La flèche devant un dossier déplie son contenu ; le nom ouvre le dossier.
-- Les cases à cocher permettent la sélection individuelle ou groupée.
+- La flèche devant un dossier déplie son contenu ; un double-clic sur son nom ouvre le dossier.
+- Dans les Torrents, Liens débridés, Téléchargements, Explorateur et la liste de téléchargement PC : clic simple = sélection unique, Ctrl+clic = ajouter/retirer, Maj+clic = sélectionner une plage visible. Les cases à cocher restent utilisables. Sur Mac, Cmd remplace Ctrl.
+- Dans Téléchargements, les actions groupées ne s’appliquent qu’aux tâches compatibles avec l’action choisie.
 - Un dossier coché sélectionne tout son contenu ; décocher un enfant retire
   sa branche de la sélection récursive.
 - Les boutons permettent de créer un dossier, de renommer un seul élément
-  ou de supprimer la sélection après confirmation.
+  ou de déplacer/supprimer la sélection après confirmation.
+- **Déplacer** permet de choisir un dossier du stockage actuel ou d’un autre stockage nommé. Aucun fichier existant n’est écrasé. Sur un autre système de fichiers, la copie est terminée et vérifiée (inventaire, tailles, source inchangée) avant la suppression de la source.
+- Le déplacement continue côté serveur pendant la navigation. Évite de reconstruire le conteneur pendant un déplacement ; après une interruption, vérifie les deux emplacements avant de relancer. Les nouveaux téléchargements attendent la fin du déplacement pour leur préparation.
 - Les téléchargements actifs et les points de montage imbriqués sont protégés.
 - Le thème clair est utilisé par défaut ; le thème sombre est disponible via
   le bouton en haut de page.

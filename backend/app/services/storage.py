@@ -180,7 +180,7 @@ class StorageService:
                 continue
             mountpoint = Path(re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), fields[4]))
             if mountpoint == target or target in mountpoint.parents:
-                raise AppError("Ce dossier est un point de montage ou contient un volume monté. Suppression refusée.")
+                raise AppError("Ce dossier est un point de montage ou contient un volume monté. Opération refusée.")
 
     def delete(self, relative: str, recursive: bool = False) -> None:
         target = self.entry_path(relative)

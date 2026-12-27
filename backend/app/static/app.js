@@ -5,10 +5,12 @@ const app = $("app");
 const state = {
   route: "", scope: null, pollTimer: null, pollPromise: null,
   destination: localStorage.getItem("bebrid-destination") || "",
-  locations: [], locationSources: [], browserFiles: [], browserRun: 0,
+  locations: [], locationSources: [], browserFiles: [], browserRun: 0, browserSelection: new Set(), browserAnchor: null, browserBusy: false,
   folder: "", explorerNodes: new Map(), explorerRoots: [], explorerSelection: new Set(), explorerBusy: false,
   explorerRequest: null, pickerRequest: null, pickerPath: "", pickerValid: false,
   pendingBatch: null, submitting: false, confirmResolve: null,
+  selectionAnchor: null, downloadSelection: new Set(), downloadItems: new Map(), downloadBusy: false,
+  movePaths: null, movePath: "", moveValid: false, moveRequest: null, moveJob: null, movePolling: false,
   torrents: new Map(), torrentAt: 0, torrentFilter: "",
   links: [], linkAt: 0, linkSelection: new Set(), linkFilter: "", linkSource: "all", linkWarnings: [],
   dashboard: null, dashboardAt: 0, toastTimer: null,
@@ -135,7 +137,7 @@ function torrentRow(rec) {
       ${checkBox("Sélectionner " + name, `data-check-torrent="${id}" ${ready(rec) ? "" : "disabled"}`)}
       <button class="expand-toggle" data-expand="${id}" aria-label="Afficher les fichiers de ${esc(name)}" aria-expanded="${rec.open}" ${ready(rec) ? "" : "disabled"}>${rec.open ? "⌄" : "›"}</button>
       <span class="item-symbol">⬡</span>
-      <button class="torrent-name grow" data-expand="${id}" ${ready(rec) ? "" : "disabled"}>${esc(name)}</button>
+      <button class="torrent-name grow" data-select-name="${id}" ${ready(rec) ? "" : "disabled"}>${esc(name)}</button>
       <span class="item-size">${fmt(rec.info.size)}</span>
       <span class="badge ${code === 4 ? "ready" : code >= 5 ? "failed" : "active"}">${esc(status)}</span>
     </div>
@@ -178,11 +180,11 @@ function syncTorrentChecks(rec, row = getTorrentRow(rec.info.id)) {
   if (!row) return;
   const master = row.querySelector("[data-check-torrent]");
   master.checked = rec.all; master.indeterminate = !rec.all && rec.selected.size > 0;
-  row.classList.toggle("is-selected", torrentSelected(rec));
-  row.querySelectorAll("[data-file-select]").forEach(box => { box.checked = selectedFile(rec, Number(box.dataset.fileSelect)); });
+  row.classList.toggle("is-selected", torrentSelected(rec)); master.closest(".torrent-row").classList.toggle("row-selected", master.checked || master.indeterminate);
+  row.querySelectorAll("[data-file-select]").forEach(box => { box.checked = selectedFile(rec, Number(box.dataset.fileSelect)); box.closest(".tree-file").classList.toggle("row-selected", box.checked); });
   row.querySelectorAll("[data-folder-select]").forEach(box => {
     const ids = descendants(rec, box.dataset.folderSelect), count = ids.filter(i => selectedFile(rec, i)).length;
-    box.checked = ids.length > 0 && count === ids.length; box.indeterminate = count > 0 && count < ids.length;
+    box.checked = ids.length > 0 && count === ids.length; box.indeterminate = count > 0 && count < ids.length; box.closest("summary").classList.toggle("row-selected", box.checked || box.indeterminate);
   });
 }
 function applyTorrentFilter() {
@@ -236,7 +238,7 @@ function renderTorrents(scope) {
   applyTorrentFilter();
 }
 async function magnets(scope, force) {
-  setHeader("Torrents", "Sélectionne les torrents, dossiers ou fichiers à télécharger.");
+  setHeader("Torrents", "Sélectionne les torrents, dossiers ou fichiers (clic, Ctrl ou Maj).");
   if (state.torrentAt) renderTorrents(scope); else loading();
   if (!force && Date.now() - state.torrentAt < 15000) return;
   try {
@@ -290,7 +292,7 @@ function syncLinkChecks() {
   });
 }
 async function links(scope, force) {
-  setHeader("Liens débridés", "Liens sauvegardés et historique AllDebrid.");
+  setHeader("Liens débridés", "Liens sauvegardés et historique AllDebrid (clic, Ctrl ou Maj).");
   if (state.linkAt) renderLinks(); else loading();
   if (!force && Date.now() - state.linkAt < 20000) return;
   try {
@@ -336,6 +338,7 @@ function updateSelection() {
   selectAll.disabled = !visible.length;
 }
 function clearSelection(kind = state.route) {
+  state.selectionAnchor = null;
   if (kind === "magnets") {
     for (const rec of state.torrents.values()) { setTorrent(rec, false); if (state.route === kind) syncTorrentChecks(rec); }
   } else {
@@ -484,9 +487,11 @@ async function submitBrowser() {
   try {
     const data = await jsonPost("/api/browser-downloads", {items: batch.items, torrents: batch.torrents});
     state.browserFiles = data.files || [];
-    $("browser-files").innerHTML = state.browserFiles.map(f => `<a class="browser-file" href="${esc(f.url)}" download><span>⇩</span><span><strong>${esc(f.name)}</strong>${f.path ? `<small>${esc(f.path)}</small>` : ""}</span></a>`).join("");
+    state.browserSelection = new Set(state.browserFiles.map((_,i)=>i)); state.browserAnchor = null; state.browserBusy = false;
+    $("browser-files").innerHTML = state.browserFiles.map((f,i) => `<div class="browser-file" data-browser-row="${i}">${checkBox("Sélectionner " + f.name,'data-browser-check="' + i + '"')}<span class="grow"><strong>${esc(f.name)}</strong>${f.path ? `<small>${esc(f.path)}</small>` : ""}</span><a class="browser-download" href="${esc(f.url)}" download aria-label="Télécharger ${esc(f.name)}" title="Télécharger ce fichier">⇩</a></div>`).join("");
+    syncBrowserChecks();
     $("browser-modal").classList.remove("hidden"); $("browser-modal").setAttribute("aria-hidden", "false");
-    $("browser-all").disabled = !state.browserFiles.length;
+    syncBrowserChecks();
     state.submitting = false; closeFolder(); clearSelection(batch.kind);
   } catch (error) { toast(error.message, true); }
   finally {
@@ -497,19 +502,22 @@ async function submitBrowser() {
 function closeBrowser() {
   state.browserRun++;
   $("browser-modal").classList.add("hidden"); $("browser-modal").setAttribute("aria-hidden", "true");
+  state.browserBusy = false;
   $("browser-all").textContent = "⇩ Tout télécharger";
 }
 async function downloadBrowserAll() {
+  if (state.browserBusy || !state.browserSelection.size) return;
   const run = ++state.browserRun;
-  $("browser-all").disabled = true;
-  const anchors = [...$("browser-files").querySelectorAll("a")];
+  state.browserBusy = true; syncBrowserChecks();
+  const anchors = [...$("browser-files").querySelectorAll("[data-browser-row]")].filter(row => state.browserSelection.has(Number(row.dataset.browserRow))).map(row=>row.querySelector("a"));
   for (let i = 0; i < anchors.length; i++) {
     if (run !== state.browserRun) return;
     $("browser-all").textContent = `Envoi ${i+1}/${anchors.length}…`;
     anchors[i].click();
     await new Promise(resolve => setTimeout(resolve, 250));
   }
-  $("browser-all").textContent = "⇩ Tout télécharger"; $("browser-all").disabled = false;
+  if (run !== state.browserRun) return;
+  state.browserBusy = false; syncBrowserChecks();
   toast("Demandes envoyées au navigateur. Vérifie ses téléchargements.");
 }
 
@@ -546,11 +554,18 @@ function reconcileDownloads(data) {
   for (const item of wanted) {
     let node = existing.get(item.key);
     if (!node) { node = document.createElement("article"); node.className = "download-card"; node.dataset.key = item.key; }
-    if (node._lastHtml !== item.html && !node.dataset.busy) { node.innerHTML = item.html; node._lastHtml = item.html; }
+    if (node._lastHtml !== item.html && !node.dataset.busy && (!state.downloadBusy || !node._lastHtml)) {
+      node.innerHTML = checkBox("Sélectionner le téléchargement", 'data-download-check="' + esc(item.key) + '"') + item.html;
+      node._lastHtml = item.html;
+    }
     if (container.children[index] !== node) container.insertBefore(node, container.children[index] || null);
     existing.delete(item.key); index++;
   }
   for (const node of existing.values()) if (!node.dataset.busy) node.remove();
+  state.downloadItems = new Map(wanted.map(item => [item.key, item.item]));
+  // A temporary aria2 error must not discard the user's selection.
+  if (!data.warning) state.downloadSelection = new Set([...state.downloadSelection].filter(key => state.downloadItems.has(key)));
+  syncDownloadChecks();
   $("download-empty").classList.toggle("hidden", wanted.length > 0);
   $("download-warning").textContent = data.warning || ""; $("download-warning").classList.toggle("hidden", !data.warning);
   return wanted.some(item => ["active","waiting","pending","processing"].includes(item.item.status || item.item.state));
@@ -581,11 +596,20 @@ async function pollDownloads(scope) {
 }
 function downloads(scope) {
   loadLocations({signal: scope.controller.signal}).catch(() => {});
-  setHeader("Téléchargements", "Préparation des liens et progression aria2.");
-  app.innerHTML = '<div id="download-warning" class="notice hidden"></div><div id="download-list"></div><div id="download-empty" class="empty hidden">Aucun téléchargement.</div>';
+  setHeader("Téléchargements", "Préparation et progression aria2. Sélection : clic, Ctrl ou Maj.");
+  app.innerHTML = `<div class="toolbar selection-toolbar">
+    <button class="secondary" data-batch-action="pause" disabled>Pause</button>
+    <button class="secondary" data-batch-action="resume" disabled>Reprendre</button>
+    <button class="secondary" data-batch-action="retry" disabled>Réessayer</button>
+    <button class="danger" data-batch-action="remove" disabled>Arrêter / Retirer</button>
+    <label class="check-label">${checkBox("Tout sélectionner", 'id="download-all"')} Tout cocher</label>
+    <span class="selection-count" id="download-count">0 sélection</span>
+    <button class="secondary" id="download-clear" disabled>Effacer</button>
+    </div><div id="download-warning" class="notice hidden"></div><div id="download-list"></div><div id="download-empty" class="empty hidden">Aucun téléchargement.</div>`;
   pollDownloads(scope);
 }
 async function performDownloadAction(button) {
+  if (state.downloadBusy) return;
   const card = button.closest(".download-card"), scope = state.scope;
   const isQueue = Boolean(button.dataset.queueAction);
   const action = button.dataset.queueAction || button.dataset.downloadAction;
@@ -668,7 +692,7 @@ function explorerRows(entries) {
           ${checkBox("Sélectionner " + entry.name, `data-explorer-check="${path}"`)}
           ${isDir ? `<button class="expand-toggle" data-explorer-expand="${path}" aria-expanded="false" aria-label="Déplier ${label}">›</button>` : '<span class="explorer-indent"></span>'}
           <span class="entry-icon">${entryIcon(entry)}</span>
-          ${isDir ? `<button class="explorer-name" data-explorer-open="${path}" title="Ouvrir ${label}">${label}</button>` : `<strong title="${label}">${label}</strong>`}
+          ${isDir ? `<button class="explorer-name" data-select-open="${path}" title="Double-cliquer pour ouvrir ${label}">${label}</button>` : `<strong title="${label}">${label}</strong>`}
         </div><span class="entry-size">${isDir ? "—" : fmt(entry.size)}</span><span class="entry-modified">${dateTime(entry.modified)}</span>
       </div>
       ${isDir ? '<div class="explorer-children hidden" data-explorer-children></div>' : ""}
@@ -693,8 +717,9 @@ function syncExplorerChecks() {
   });
   const count = state.explorerSelection.size;
   if ($("explorer-count")) $("explorer-count").textContent = count ? plural(count, "élément sélectionné", "éléments sélectionnés") : "0 sélection";
-  if ($("explorer-delete")) $("explorer-delete").disabled = !count || state.explorerBusy;
-  if ($("explorer-rename")) $("explorer-rename").disabled = count !== 1 || state.explorerBusy;
+  if ($("explorer-delete")) $("explorer-delete").disabled = !count || state.explorerBusy || state.moveJob?.state === "running";
+  if ($("explorer-move")) $("explorer-move").disabled = !count || state.explorerBusy || state.moveJob?.state === "running";
+  if ($("explorer-rename")) $("explorer-rename").disabled = count !== 1 || state.explorerBusy || state.moveJob?.state === "running";
   if ($("explorer-clear")) $("explorer-clear").disabled = !count || state.explorerBusy;
   if ($("explorer-all")) {
     const all = $("explorer-all");
@@ -733,7 +758,8 @@ async function toggleExplorerDirectory(path, retry = false) {
 }
 async function storageView(path = "", scope = state.scope) {
   if (!alive(scope) || state.route !== "storage") return;
-  setHeader("Explorateur", "Créer, renommer et supprimer des fichiers et dossiers.");
+  setHeader("Explorateur", "Créer, renommer, déplacer et supprimer. Sélection : clic, Ctrl ou Maj.");
+  state.selectionAnchor = null;
   state.explorerRequest?.abort(); const controller = new AbortController(); state.explorerRequest = controller;
   state.explorerNodes = new Map(); state.explorerRoots = []; state.explorerSelection = new Set(); state.explorerBusy = false;
   loading();
@@ -761,6 +787,8 @@ async function storageView(path = "", scope = state.scope) {
     <div class="toolbar selection-toolbar explorer-actions">
       <button class="danger" id="explorer-delete" disabled>Supprimer</button>
       <button class="secondary" id="explorer-rename" disabled>Renommer</button>
+      <button id="explorer-move" disabled>↪ Déplacer</button>
+      <span class="muted" id="explorer-move-status"></span>
       <label class="check-label">${checkBox("Tout sélectionner", 'id="explorer-all"')} Tout cocher</label>
       <span class="selection-count" id="explorer-count">0 sélection</span>
       <button class="secondary" id="explorer-clear" disabled>Effacer</button>
@@ -768,7 +796,7 @@ async function storageView(path = "", scope = state.scope) {
     <section class="explorer-table"><div class="explorer-head"><span>Nom</span><span>Taille</span><span>Modifié</span></div>
       <div id="explorer-entries">${explorerRows(state.explorerRoots)}</div>
     </section>`;
-    syncExplorerChecks();
+    syncExplorerChecks(); renderMoveStatus();
   } catch (error) { if (alive(scope) && state.explorerRequest === controller && !abortError(error)) app.innerHTML = `<div class="location-chips">${locationChips(path, "data-storage-path")}</div><div class="empty error">${esc(error.message)}</div>`; }
 }
 function askConfirm(title, message) {
@@ -781,7 +809,7 @@ function closeConfirm(result) {
   if (state.confirmResolve) { state.confirmResolve(result); state.confirmResolve = null; }
 }
 async function renameSelectedEntry() {
-  if (state.explorerBusy || state.explorerSelection.size !== 1) return;
+  if (state.explorerBusy || state.moveJob?.state === "running" || state.explorerSelection.size !== 1) return;
   const [path] = state.explorerSelection, scope = state.scope, controller = state.explorerRequest;
   const oldName = state.explorerNodes.get(path)?.entry.name || path.split("/").pop();
   const name = window.prompt("Nouveau nom :", oldName);
@@ -794,7 +822,7 @@ async function renameSelectedEntry() {
   finally { if (alive(scope) && state.explorerRequest === controller) { state.explorerBusy = false; syncExplorerChecks(); } }
 }
 async function deleteSelectedEntries() {
-  if (state.explorerBusy || !state.explorerSelection.size) return;
+  if (state.explorerBusy || state.moveJob?.state === "running" || !state.explorerSelection.size) return;
   const scope = state.scope, controller = state.explorerRequest, paths = [...state.explorerSelection];
   if (paths.length > 1000) { toast("Sélectionne au maximum 1000 éléments à la fois.", true); return; }
   const names = paths.slice(0,5).map(path => visiblePath(path)).join("\n");
@@ -885,14 +913,280 @@ function navigate(route, force = false) {
   if (!Object.hasOwn(handlers, route)) route = "dashboard";
   state.scope?.controller.abort(); state.explorerRequest?.abort();
   clearTimeout(state.pollTimer); state.pollPromise = null;
+  state.selectionAnchor = null;
   state.route = route; state.scope = {controller: new AbortController()};
   if (location.hash !== "#/" + route) history.replaceState(null, "", "#/" + route);
   document.querySelectorAll("[data-route]").forEach(btn => btn.classList.toggle("active", btn.dataset.route === route));
   handlers[route](state.scope, force);
 }
 
+// The same selection rules apply to every selectable list. Native checkbox
+// and keyboard changes still work; only visible, enabled rows form a range.
+const rowChecks = "[data-check-torrent],[data-folder-select],[data-file-select],[data-link-index],[data-explorer-check],[data-download-check]";
+function rowKey(box) {
+  const d = box.dataset || {};
+  if (d.checkTorrent !== undefined) return JSON.stringify(["torrent", d.checkTorrent]);
+  if (d.folderSelect !== undefined) return JSON.stringify(["folder", d.owner, d.folderSelect]);
+  if (d.fileSelect !== undefined) return JSON.stringify(["file", d.owner, d.fileSelect]);
+  if (d.linkIndex !== undefined) return JSON.stringify(["link", state.links[Number(d.linkIndex)]?.link]);
+  if (d.explorerCheck !== undefined) return JSON.stringify(["entry", d.explorerCheck]);
+  if (d.downloadCheck !== undefined) return JSON.stringify(["download", d.downloadCheck]);
+  if (d.browserCheck !== undefined) return JSON.stringify(["browser",d.browserCheck]);
+  return null;
+}
+function visibleChecks() {
+  return [...app.querySelectorAll(rowChecks)].filter(box => !box.disabled && box.getClientRects().length);
+}
+function rangeBetween(boxes, anchor, current) {
+  const from = boxes.findIndex(box => rowKey(box) === anchor), to = boxes.indexOf(current);
+  return from < 0 || to < 0 ? [current] : boxes.slice(Math.min(from,to), Math.max(from,to)+1);
+}
+function clearRows() {
+  if (state.route === "magnets") for (const rec of state.torrents.values()) setTorrent(rec, false);
+  else if (state.route === "links") state.linkSelection.clear();
+  else if (state.route === "storage") state.explorerSelection.clear();
+  else if (state.route === "downloads") state.downloadSelection.clear();
+}
+function rowChecked(box) {
+  const d = box.dataset;
+  if (d.checkTorrent !== undefined) return state.torrents.get(d.checkTorrent)?.all;
+  if (d.folderSelect !== undefined || d.fileSelect !== undefined) {
+    const rec = state.torrents.get(d.owner);
+    if (!rec) return false;
+    return d.fileSelect !== undefined ? selectedFile(rec, Number(d.fileSelect)) : descendants(rec,d.folderSelect).every(i => selectedFile(rec,i));
+  }
+  if (d.linkIndex !== undefined) return state.linkSelection.has(state.links[Number(d.linkIndex)]?.link);
+  if (d.explorerCheck !== undefined) return explorerSelected(d.explorerCheck);
+  if (d.downloadCheck !== undefined) return state.downloadSelection.has(d.downloadCheck);
+  return false;
+}
+function setRow(box, checked) {
+  const d = box.dataset;
+  if (d.checkTorrent !== undefined) setTorrent(state.torrents.get(d.checkTorrent), checked);
+  else if (d.folderSelect !== undefined || d.fileSelect !== undefined) {
+    const rec = state.torrents.get(d.owner);
+    setFiles(rec, d.fileSelect !== undefined ? [Number(d.fileSelect)] : descendants(rec,d.folderSelect), checked);
+  } else if (d.linkIndex !== undefined) {
+    const link = state.links[Number(d.linkIndex)]?.link;
+    if (link) checked ? state.linkSelection.add(link) : state.linkSelection.delete(link);
+  } else if (d.explorerCheck !== undefined) setExplorerSelection(d.explorerCheck, checked);
+  else if (d.downloadCheck !== undefined) checked ? state.downloadSelection.add(d.downloadCheck) : state.downloadSelection.delete(d.downloadCheck);
+}
+function syncRows() {
+  if (state.route === "magnets") for (const rec of state.torrents.values()) syncTorrentChecks(rec);
+  else if (state.route === "links") syncLinkChecks();
+  else if (state.route === "storage") syncExplorerChecks();
+  else if (state.route === "downloads") syncDownloadChecks();
+  updateSelection();
+}
+function selectRow(box, options = {}) {
+  if (!box || box.disabled) return;
+  const {shift = false, ctrl = false, checkbox = false} = options;
+  const key = rowKey(box);
+  if (!key) return;
+  if (shift) {
+    const range = rangeBetween(visibleChecks(),state.selectionAnchor,box);
+    if (!ctrl) clearRows();
+    range.forEach(item => setRow(item,true));
+    if (!state.selectionAnchor || range.length === 1) state.selectionAnchor = key;
+  } else {
+    const checked = rowChecked(box);
+    if (!ctrl && !checkbox) clearRows();
+    setRow(box, ctrl || checkbox ? !checked : true);
+    state.selectionAnchor = key;
+  }
+  syncRows();
+}
+function handleRowClick(event) {
+  const target = event.target;
+  const checkbox = target.matches(rowChecks);
+  if (checkbox) {
+    // The native click/change pair is retained for ordinary checkbox clicks.
+    // Modified clicks use the same range algorithm as a row click. Cancel
+    // native activation and resync after the browser restores checkbox state.
+    if (!event.shiftKey && !event.ctrlKey && !event.metaKey) return false;
+    event.preventDefault();
+    selectRow(target, {shift:event.shiftKey,ctrl:event.ctrlKey || event.metaKey,checkbox:true});
+    setTimeout(syncRows, 0);
+    return true;
+  }
+  if (target.closest("input, label, a, select, textarea")) return false;
+  const button = target.closest("button");
+  if (button && !button.matches("[data-select-name],[data-select-open]")) return false;
+  // The folder chevron alone opens/closes the torrent subtree.
+  if (target.closest(".tree-chevron")) return false;
+  const row = target.closest(".explorer-row,.tree-file,summary,.torrent-row,.download-card");
+  if (!row) return false;
+  const box = row.querySelector(rowChecks);
+  if (!box || box.disabled) return false;
+  event.preventDefault();
+  selectRow(box,{shift:event.shiftKey,ctrl:event.ctrlKey || event.metaKey});
+  return true;
+}
+function downloadActionFor(item, action) {
+  if (!item) return null;
+  if (item.state) {
+    if (action === "retry" && item.state === "error") return "retry";
+    if (action === "remove" && item.state !== "processing") return "remove";
+    return null;
+  }
+  if (action === "pause" && ["active","waiting"].includes(item.status)) return "pause";
+  if (action === "resume" && item.status === "paused") return "resume";
+  if (action === "remove") return ["active","waiting","paused"].includes(item.status) ? "remove" : "purge";
+  return null;
+}
+function syncDownloadChecks() {
+  if (!$("download-list")) return;
+  const keys = [...state.downloadItems.keys()], selected = keys.filter(key => state.downloadSelection.has(key));
+  app.querySelectorAll("[data-download-check]").forEach(box => {
+    box.checked = state.downloadSelection.has(box.dataset.downloadCheck);
+    box.disabled = state.downloadBusy; box.closest(".download-card").classList.toggle("row-selected",box.checked);
+  });
+  $("download-count").textContent = plural(selected.length,"élément sélectionné","éléments sélectionnés");
+  $("download-all").checked = keys.length > 0 && selected.length === keys.length;
+  $("download-all").indeterminate = selected.length > 0 && selected.length < keys.length;
+  $("download-all").disabled = !keys.length || state.downloadBusy;
+  $("download-clear").disabled = !selected.length || state.downloadBusy;
+  app.querySelectorAll("[data-batch-action]").forEach(button => button.disabled = state.downloadBusy || !selected.some(key => downloadActionFor(state.downloadItems.get(key),button.dataset.batchAction)));
+}
+async function performDownloadBatch(action) {
+  if (state.downloadBusy) return;
+  const scope = state.scope;
+  const commands = [...state.downloadSelection].map(key => [key,downloadActionFor(state.downloadItems.get(key),action)]).filter(([,cmd]) => cmd);
+  if (!commands.length) return;
+  if (["remove","retry"].includes(action) && !(await askConfirm(action === "remove" ? "Arrêter ou retirer la sélection ?" : "Relancer la sélection ?",plural(commands.length,"téléchargement") + (action === "retry" ? " · Vérifie l’absence de doublons dans aria2." : " · Seuls les éléments compatibles avec cette action seront traités.")))) return;
+  if (!alive(scope)) return;
+  state.downloadBusy = true; syncDownloadChecks();
+  let success = 0, errors = [];
+  try {
+    for (const [key,cmd] of commands) {
+      try {
+        await api("/api/downloads/" + (key.startsWith("q") ? "queue/" : "") + encodeURIComponent(key.slice(1)) + "/" + cmd,{method:"POST"});
+        state.downloadSelection.delete(key); success++;
+      } catch(error) { errors.push(error.message); }
+    }
+    toast(success + " action(s) effectuée(s)" + (errors.length ? " · " + errors.length + " échec(s) : " + errors[0] : ""),!!errors.length);
+  } finally {
+    state.downloadBusy = false;
+    if (state.route === "downloads") { syncDownloadChecks(); pollDownloads(state.scope); }
+  }
+}
+
+function syncBrowserChecks() {
+  const count = state.browserSelection.size, total = state.browserFiles.length;
+  $("browser-files").querySelectorAll("[data-browser-check]").forEach(box => {
+    box.checked = state.browserSelection.has(Number(box.dataset.browserCheck));
+    box.disabled = state.browserBusy; box.closest("[data-browser-row]").classList.toggle("row-selected",box.checked);
+  });
+  $("browser-select-all").checked = total > 0 && count === total;
+  $("browser-select-all").indeterminate = count > 0 && count < total;
+  $("browser-select-all").disabled = state.browserBusy || !total;
+  $("browser-count").textContent = plural(count,"fichier sélectionné","fichiers sélectionnés");
+  $("browser-all").disabled = state.browserBusy || !count;
+  if (!state.browserBusy) $("browser-all").textContent = count === total ? "⇩ Tout télécharger" : "⇩ Télécharger la sélection";
+}
+function selectBrowserRow(box, event, checkbox = false) {
+  if (state.browserBusy || box.disabled) return;
+  const index = Number(box.dataset.browserCheck), ctrl = event.ctrlKey || event.metaKey;
+  if (event.shiftKey) {
+    const boxes = [...$("browser-files").querySelectorAll("[data-browser-check]")];
+    const range = rangeBetween(boxes,state.browserAnchor,box);
+    if (!ctrl) state.browserSelection.clear();
+    range.forEach(item=>state.browserSelection.add(Number(item.dataset.browserCheck)));
+    if (!state.browserAnchor || range.length === 1) state.browserAnchor = rowKey(box);
+  } else {
+    const checked = state.browserSelection.has(index);
+    if (!ctrl && !checkbox) state.browserSelection.clear();
+    if ((ctrl || checkbox) && checked) state.browserSelection.delete(index);
+    else state.browserSelection.add(index);
+    state.browserAnchor = rowKey(box);
+  }
+  syncBrowserChecks();
+}
+
+function moveDestinationAllowed(path, paths = state.movePaths || []) {
+  return isNamedDestination(path) && !paths.some(source => path === source || path.startsWith(source + "/") || path === parentPath(source));
+}
+async function openMovePicker() {
+  if (state.explorerBusy || !state.explorerSelection.size || state.moveJob?.state === "running") return;
+  if (state.explorerSelection.size > 1000) return toast("Sélectionne au maximum 1000 éléments.",true);
+  state.movePaths = [...state.explorerSelection];
+  $("move-summary").textContent = plural(state.movePaths.length,"élément à déplacer","éléments à déplacer");
+  $("move-modal").classList.remove("hidden"); $("move-modal").setAttribute("aria-hidden","false");
+  await browseMove(state.folder);
+}
+async function browseMove(path) {
+  state.moveRequest?.abort();
+  const controller = new AbortController(); state.moveRequest = controller;
+  if (!state.movePaths) return;
+  state.movePath = path; state.moveValid = false;
+  $("move-choose").disabled = true;
+  $("move-locations").innerHTML = locationChips(path,"data-move-path");
+  $("move-crumbs").innerHTML = breadcrumbs(path,"data-move-path");
+  $("move-parent").disabled = parentPath(path) === path;
+  $("move-current").textContent = visiblePath(path);
+  $("move-hint").textContent = "";
+  $("move-list").innerHTML = '<div class="inline-loading">Chargement…</div>';
+  try {
+    if (!isNamedDestination(path)) throw new Error("Stockage indisponible.");
+    const data = await api("/api/storage?folders_only=true&path=" + encodeURIComponent(path),{signal:controller.signal});
+    if (state.moveRequest !== controller || !state.movePaths) return;
+    if (data.path !== path) throw new Error("Destination inaccessible.");
+    state.moveValid = moveDestinationAllowed(path);
+    $("move-choose").disabled = !state.moveValid;
+    $("move-hint").textContent = state.moveValid ? "Aucun fichier existant ne sera écrasé." : "Choisis un autre dossier de destination.";
+    $("move-list").innerHTML = (data.folders || []).map(folder => `<button class="folder-card" data-move-path="${esc(folder.path)}" ${state.movePaths.some(source => folder.path === source || folder.path.startsWith(source+"/")) ? "disabled" : ""}><span>📁</span><strong>${esc(folder.name)}</strong></button>`).join("") || '<div class="empty">Aucun sous-dossier.</div>';
+  } catch(error) {
+    if (state.moveRequest !== controller || !state.movePaths || abortError(error)) return;
+    $("move-list").innerHTML = '<div class="empty error">' + esc(error.message) + '</div>';
+  }
+}
+function closeMovePicker() {
+  state.moveRequest?.abort(); state.movePaths = null;
+  $("move-modal").classList.add("hidden"); $("move-modal").setAttribute("aria-hidden","true");
+}
+async function submitMove() {
+  if (!state.movePaths || !state.moveValid || state.moveJob?.state === "running") return;
+  const paths = state.movePaths, destination = state.movePath;
+  if (!(await askConfirm("Déplacer " + plural(paths.length,"élément") + " ?", paths.slice(0,5).map(visiblePath).join("\n") + (paths.length > 5 ? "\n…" : "") + "\n\nVers : " + visiblePath(destination) + "\nAucun écrasement de fichier."))) return;
+  if (state.movePaths !== paths || state.movePath !== destination) return;
+  $("move-choose").disabled = true;
+  try {
+    const data = await jsonPost("/api/storage/move-batch",{paths,destination});
+    state.moveJob = data.job; closeMovePicker(); renderMoveStatus();
+    toast("Déplacement en cours…"); pollMove();
+  } catch(error) { toast(error.message,true); if (state.movePaths === paths) $("move-choose").disabled = !state.moveValid; }
+}
+function renderMoveStatus() {
+  const job = state.moveJob, running = job?.state === "running";
+  if ($("explorer-move-status")) $("explorer-move-status").textContent = running ? "Déplacement en cours : " + (job.moved.length + job.failed.length) + "/" + job.total : job?.error || (job?.failed.length ? job.failed.map(f => visiblePath(f.path) + " : " + f.error).join(" · ") : "");
+  if ($("global-move-status")) { $("global-move-status").classList.toggle("hidden",!running); $("global-move-status").textContent = running ? "↪ " + visiblePath(job.current || job.destination) + " · " + (job.moved.length + job.failed.length) + "/" + job.total : ""; }
+  if (state.route === "storage") syncExplorerChecks();
+}
+async function pollMove(initial = false) {
+  if (state.movePolling) return;
+  state.movePolling = true;
+  try {
+    const previous = state.moveJob;
+    const data = await api("/api/storage/move-status"); state.moveJob = data.job;
+    renderMoveStatus();
+    if (state.moveJob?.state === "done" && previous?.state === "running") {
+      const job = state.moveJob, error = job.error || job.failed.map(f=>f.error).join(" · ");
+      toast(error ? job.moved.length + " déplacé(s) · " + error : plural(job.moved.length,"élément déplacé","éléments déplacés"),!!error);
+      if (state.route === "storage") storageView(state.folder,state.scope);
+    } else if (!initial && previous?.state === "running" && !state.moveJob) {
+      toast("Le serveur a redémarré pendant le déplacement. Vérifie la source et la destination.",true);
+    }
+  } catch(error) {
+    if (state.moveJob?.state === "running") toast("Suivi du déplacement momentanément indisponible.",true);
+  } finally {
+    state.movePolling = false;
+    if (state.moveJob?.state === "running") setTimeout(pollMove,1800);
+  }
+}
+
 app.addEventListener("click", event => {
-  if (event.target.matches("[data-folder-select]")) event.stopPropagation();
+  if (handleRowClick(event)) return;
   const button = event.target.closest("button");
   if (button && !button.disabled) {
     if (button.dataset.go) return navigate(button.dataset.go);
@@ -902,19 +1196,43 @@ app.addEventListener("click", event => {
     if (button.id === "clear-selection") return clearSelection();
     if (button.dataset.expand) return toggleTorrent(button.dataset.expand);
     if (button.dataset.retryFiles) { const rec = state.torrents.get(button.dataset.retryFiles); rec.error = ""; return loadTorrentFiles(rec, state.scope); }
-    if (button.dataset.source) { state.linkSource = button.dataset.source; return applyLinkFilter(); }
+    if (button.dataset.source) { state.selectionAnchor = null; state.linkSource = button.dataset.source; return applyLinkFilter(); }
     if (button.dataset.downloadAction || button.dataset.queueAction) return performDownloadAction(button);
     if (button.hasAttribute("data-storage-path")) return storageView(button.dataset.storagePath);
     if (button.hasAttribute("data-explorer-expand")) return toggleExplorerDirectory(button.dataset.explorerExpand);
     if (button.hasAttribute("data-explorer-retry")) return toggleExplorerDirectory(button.dataset.explorerRetry, true);
     if (button.hasAttribute("data-explorer-open")) return storageView(button.dataset.explorerOpen);
-    if (button.id === "explorer-clear") { state.explorerSelection.clear(); return syncExplorerChecks(); }
+    if (button.id === "explorer-clear") { state.selectionAnchor = null; state.explorerSelection.clear(); return syncExplorerChecks(); }
+    if (button.id === "explorer-move") return openMovePicker();
+    if (button.id === "download-clear") { state.selectionAnchor = null; state.downloadSelection.clear(); return syncDownloadChecks(); }
+    if (button.dataset.batchAction) return performDownloadBatch(button.dataset.batchAction);
     if (button.id === "explorer-rename") return renameSelectedEntry();
     if (button.id === "explorer-delete") return deleteSelectedEntries();
   }
 });
+app.addEventListener("dblclick", event => {
+  const summary = event.target.closest("summary");
+  if (summary && !event.target.closest("input,.tree-chevron") && !event.ctrlKey && !event.shiftKey && !event.metaKey) {
+    const details=summary.parentElement; details.open=!details.open; return;
+  }
+  const button = event.target.closest("[data-select-open],[data-select-name]");
+  if (!button || button.disabled || event.ctrlKey || event.shiftKey || event.metaKey) return;
+  if (button.dataset.selectOpen !== undefined) storageView(button.dataset.selectOpen);
+  else if (button.dataset.selectName !== undefined) toggleTorrent(button.dataset.selectName);
+});
 app.addEventListener("change", event => {
   const box = event.target;
+  if (box.id === "download-all") {
+    state.selectionAnchor = null;
+    state.downloadSelection = box.checked ? new Set(state.downloadItems.keys()) : new Set();
+    return syncDownloadChecks();
+  }
+  if (box.id === "explorer-all" || box.id === "select-all") state.selectionAnchor = null;
+  if (rowKey(box)) state.selectionAnchor = rowKey(box);
+  if (box.hasAttribute("data-download-check")) {
+    if (box.checked) state.downloadSelection.add(box.dataset.downloadCheck); else state.downloadSelection.delete(box.dataset.downloadCheck);
+    return syncDownloadChecks();
+  }
   if (box.id === "explorer-all") {
     if (state.explorerBusy) return;
     state.explorerSelection.clear();
@@ -942,6 +1260,7 @@ app.addEventListener("change", event => {
 });
 app.addEventListener("input", event => {
   if (event.target.id !== "selection-search") return;
+  state.selectionAnchor = null;
   if (state.route === "magnets") { state.torrentFilter = event.target.value; applyTorrentFilter(); }
   else { state.linkFilter = event.target.value; applyLinkFilter(); }
 });
@@ -978,14 +1297,40 @@ $("folder-create-form").onsubmit = async event => {
 };
 $("folder-choose").onclick = submitBatch;
 $("folder-pc").onclick = submitBrowser;
+$("move-modal").addEventListener("click", event => {
+  const button = event.target.closest("[data-move-path]");
+  if (button && !button.disabled) browseMove(button.dataset.movePath);
+});
+$("move-close").onclick = $("move-backdrop").onclick = $("move-cancel").onclick = closeMovePicker;
+$("move-parent").onclick = () => browseMove(parentPath(state.movePath));
+$("move-choose").onclick = submitMove;
 $("browser-close").onclick = $("browser-backdrop").onclick = closeBrowser;
 $("browser-all").onclick = downloadBrowserAll;
+$("browser-select-all").onchange = event => {
+  state.browserSelection = event.target.checked ? new Set(state.browserFiles.map((_,i)=>i)) : new Set();
+  state.browserAnchor=null; syncBrowserChecks();
+};
+$("browser-files").addEventListener("change", event => {
+  if (!event.target.matches("[data-browser-check]")) return;
+  const box=event.target,index=Number(box.dataset.browserCheck);
+  box.checked ? state.browserSelection.add(index) : state.browserSelection.delete(index);
+  state.browserAnchor=rowKey(box); syncBrowserChecks();
+});
+$("browser-files").addEventListener("click", event => {
+  if (event.target.closest("a")) return;
+  const box=event.target.closest("[data-browser-row]")?.querySelector("[data-browser-check]");
+  if (!box || box.disabled) return;
+  const checkbox=event.target===box;
+  if (checkbox && !event.shiftKey && !event.ctrlKey && !event.metaKey) return;
+  event.preventDefault(); selectBrowserRow(box,event,checkbox); setTimeout(syncBrowserChecks,0);
+});
 document.addEventListener("keydown", event => {
-  if (event.key === "Escape") { if (state.confirmResolve) closeConfirm(false); else if (!$("browser-modal").classList.contains("hidden")) closeBrowser(); else closeFolder(); }
+  if (event.key === "Escape") { if (state.confirmResolve) closeConfirm(false); else if (!$("browser-modal").classList.contains("hidden")) closeBrowser(); else if (state.movePaths) closeMovePicker(); else closeFolder(); }
 });
 $("confirm-cancel").onclick = $("confirm-backdrop").onclick = () => closeConfirm(false);
 $("confirm-ok").onclick = () => closeConfirm(true);
 document.addEventListener("visibilitychange", () => { clearTimeout(state.pollTimer); if (!document.hidden && state.route === "downloads") pollDownloads(state.scope); });
 window.addEventListener("hashchange", () => navigate(location.hash.replace("#/", "") || "dashboard"));
 health();
+pollMove(true);
 navigate(location.hash.replace("#/", "") || "dashboard");

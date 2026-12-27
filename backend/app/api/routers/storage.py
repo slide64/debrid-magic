@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import time
 import re
+import uuid
 from pathlib import Path
 
 from fastapi import APIRouter, Form, Query
@@ -11,6 +12,7 @@ from pydantic import BaseModel, Field
 
 from app.db.database import connect
 from app.services.storage import storage
+from app.services.moves import plan_moves, move_entry, contains
 from app.providers.aria2 import aria2
 from app.services.downloads import list_queue
 from app.services.locations import get_location, location_root, location_lock
@@ -100,16 +102,23 @@ def deletion_targets(paths: list[str]) -> list[tuple[str, Path]]:
     return result
 
 
-async def guard_deletion(targets: list[tuple[str, Path]]) -> None:
+async def guard_deletion(targets: list[tuple[str, Path]], aliases: bool = False) -> None:
     selected = {target for _, target in targets}
+    async def covered(path: Path) -> bool:
+        if path in selected or any(parent in selected for parent in path.parents):
+            return True
+        return aliases and await asyncio.to_thread(lambda: any(contains(target, path) for target in selected))
     for job in await asyncio.to_thread(list_queue):
         if job["state"] not in {"pending", "processing"}:
             continue
         relative = "/".join(part for part in (job["destination"], job["relative_dir"]) if part)
         destination = await asyncio.to_thread(storage.resolve, relative)
-        if (destination in selected or any(parent in selected for parent in destination.parents)
-                or (job["kind"] == "file" and job["filename"] and destination / job["filename"] in selected)):
+        if (await covered(destination)
+                or (job["kind"] == "file" and job["filename"] and await covered(destination / job["filename"]))):
             raise ValueError("Des téléchargements sont en préparation dans cet emplacement.")
+        if aliases and (job["kind"] == "torrent" or not job["filename"]):
+            if destination.exists() and await asyncio.to_thread(lambda: any(contains(destination, target) for target in selected)):
+                raise ValueError("Un téléchargement dont les fichiers ne sont pas encore connus vise cet emplacement.")
     # Check aria2 once for the whole selection and fail closed if unavailable.
     for item in await aria2.downloads():
         if item.get("status") not in {"active", "waiting", "paused"}:
@@ -118,8 +127,8 @@ async def guard_deletion(targets: list[tuple[str, Path]]) -> None:
             if not file.get("path"):
                 continue
             active = Path(file["path"])
-            if active in selected or any(parent in selected for parent in active.parents):
-                raise ValueError("Un téléchargement utilise un élément sélectionné. Arrête-le avant de le supprimer.")
+            if await covered(active):
+                raise ValueError("Un téléchargement utilise un élément sélectionné. Arrête-le avant de le modifier.")
 
 
 @router.delete("/entries")
@@ -150,6 +159,53 @@ async def delete_batch(request: DeleteBatchRequest) -> JSONResponse:
         return JSONResponse({"ok": True, "deleted": deleted, "failed": failed})
     except Exception as exc:
         return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+
+
+class MoveBatchRequest(BaseModel):
+    paths: list[str] = Field(min_length=1, max_length=1000)
+    destination: str
+
+
+# Only one move at a time; the result remains available after browser reload.
+# Work is not tied to an HTTP request that could time out during a large copy.
+move_status: dict | None = None
+move_task: asyncio.Task | None = None
+
+
+async def run_move(request: MoveBatchRequest, job: dict) -> None:
+    try:
+        async with location_lock:
+            plans = await asyncio.to_thread(plan_moves, request.paths, request.destination)
+            await guard_deletion([(path, source) for path, source, _, _ in plans], aliases=True)
+            job["total"] = len(plans)
+            for path, source, target, protect in plans:
+                job["current"] = path
+                try:
+                    await asyncio.to_thread(move_entry, source, target, protect)
+                    job["moved"].append(path)
+                except Exception as exc:
+                    job["failed"].append({"path": path, "error": str(exc)})
+    except Exception as exc:
+        job["error"] = str(exc)
+    finally:
+        job["current"] = ""
+        job["state"] = "done"
+
+
+@router.post("/move-batch")
+async def move_batch(request: MoveBatchRequest) -> JSONResponse:
+    global move_status, move_task
+    if move_task and not move_task.done():
+        return JSONResponse({"ok": False, "error": "Un déplacement est déjà en cours."}, status_code=409)
+    move_status = {"id": uuid.uuid4().hex, "state": "running", "total": len(request.paths),
+                   "current": "", "destination": request.destination, "moved": [], "failed": [], "error": ""}
+    move_task = asyncio.create_task(run_move(request, move_status))
+    return JSONResponse({"ok": True, "job": move_status}, status_code=202)
+
+
+@router.get("/move-status")
+async def get_move_status() -> JSONResponse:
+    return JSONResponse({"ok": True, "job": move_status})
 
 
 @router.get("/favorites")

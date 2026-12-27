@@ -177,3 +177,74 @@ test("light is the default palette and removed explorer controls are absent", ()
     assert.ok(!template.includes(obsolete),obsolete);
   }
 });
+
+test("ordinary click replaces, Ctrl toggles, Shift selects visible range, Ctrl+Shift extends", () => {
+  const result=evaluate(`(() => {
+    state.route="links";
+    state.links=["a","b","c","d","e"].map(link=>({link}));
+    state.linkSelection=new Set(); state.selectionAnchor=null;
+    const boxes=state.links.map((_,i)=>({dataset:{linkIndex:String(i)},disabled:false}));
+    const originalVisible=visibleChecks, originalSync=syncRows;
+    visibleChecks=()=>[boxes[0],boxes[1],boxes[3],boxes[4]]; syncRows=()=>{};
+    try {
+      selectRow(boxes[0]); selectRow(boxes[3],{shift:true});
+      const range=[...state.linkSelection];
+      selectRow(boxes[1],{ctrl:true});
+      const toggle=[...state.linkSelection];
+      selectRow(boxes[4],{ctrl:true,shift:true});
+      const add=[...state.linkSelection];
+      selectRow(boxes[4]);
+      return JSON.stringify({range,toggle,add,single:[...state.linkSelection]});
+    } finally { visibleChecks=originalVisible; syncRows=originalSync; }
+  })()`);
+  const data=JSON.parse(result);
+  assert.deepEqual(data.range,["a","b","d"]);
+  assert.deepEqual(data.toggle,["a","d"]);
+  assert.deepEqual(data.add,["a","d","b","e"]);
+  assert.deepEqual(data.single,["e"]);
+});
+test("Ctrl deselecting a selected torrent folder child preserves its siblings", () => {
+  const result=evaluate(`(() => {
+    state.route="magnets"; state.selectionAnchor=null;
+    const rec={info:{id:"1"},all:true,selected:new Set(),files:[{relative_dir:"folder"},{relative_dir:"folder"},{relative_dir:"other"}]};
+    state.torrents=new Map([["1",rec]]);
+    const original=syncRows; syncRows=()=>{};
+    try { selectRow({dataset:{fileSelect:"1",owner:"1"}},{ctrl:true}); return JSON.stringify([...rec.selected]); }
+    finally {syncRows=original;}
+  })()`);
+  assert.deepEqual(JSON.parse(result),[0,2]);
+});
+test("move picker chooses another named storage, not same parent or descendant", async () => {
+  const {ctx,element,requests}=pickerContext([legacy,namedA,namedB]);
+  await vm.runInContext(`(async()=>{await loadLocations();state.movePaths=["${anime}/folder"];await browseMove("${anime}");})()`,ctx);
+  assert.equal(element("move-choose").disabled,true);
+  await vm.runInContext(`browseMove("${films}")`,ctx);
+  assert.equal(element("move-choose").disabled,false);
+  assert.equal(element("move-current").textContent,"Films");
+  assert.ok(requests.some(url=>url.includes(encodeURIComponent(films))));
+  assert.equal(vm.runInContext(`moveDestinationAllowed("${anime}/folder/sub")`,ctx),false);
+});
+test("batch download actions are restricted to applicable download states", () => {
+  assert.equal(evaluate('downloadActionFor({status:"active"},"pause")'),"pause");
+  assert.equal(evaluate('downloadActionFor({status:"complete"},"pause")'),null);
+  assert.equal(evaluate('downloadActionFor({status:"complete"},"remove")'),"purge");
+  assert.equal(evaluate('downloadActionFor({state:"processing"},"remove")'),null);
+  assert.equal(evaluate('downloadActionFor({state:"error"},"retry")'),"retry");
+});
+test("PC file selection supports click and modifiers", () => {
+  const {ctx,element}=pickerContext([]);
+  const boxes=[0,1,2,3].map(i=>({dataset:{browserCheck:String(i)},disabled:false}));
+  element("browser-files").querySelectorAll=()=>boxes;
+  ctx.boxes=boxes;
+  const result=vm.runInContext(`(() => {
+    state.browserFiles=boxes.map((_,i)=>({name:String(i)})); state.browserSelection=new Set([0,1,2,3]);
+    const original=syncBrowserChecks; syncBrowserChecks=()=>{};
+    try {
+      selectBrowserRow(boxes[1],{}); selectBrowserRow(boxes[3],{shiftKey:true});
+      const range=[...state.browserSelection];
+      selectBrowserRow(boxes[2],{ctrlKey:true});
+      return JSON.stringify({range,after:[...state.browserSelection]});
+    } finally {syncBrowserChecks=original;}
+  })()`,ctx);
+  assert.deepEqual(JSON.parse(result),{range:[1,2,3],after:[1,3]});
+});
