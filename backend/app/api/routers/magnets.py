@@ -8,9 +8,9 @@ router = APIRouter(prefix="/api/magnets", tags=["magnets"])
 
 
 @router.get("")
-async def list_magnets() -> JSONResponse:
+async def list_magnets(fresh: bool = False) -> JSONResponse:
     try:
-        magnets = await alldebrid.magnets()
+        magnets = await alldebrid.magnets(fresh=fresh)
         return JSONResponse({"ok": True, "magnets": magnets})
     except Exception as exc:
         return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)

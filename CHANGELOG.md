@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.0
+
+- Interface Debrid Magic : Torrents et Liens débridés, sélection individuelle ou par lots.
+- Arborescence déroulante et sélection des dossiers.
+- Catalogue des liens sauvegardés et récents AllDebrid.
+- Destination commune avec historique persisté et navigation légère.
+- File de préparation SQLite et travailleurs asynchrones ; liens différés gérés.
+- Actualisations limitées à la vue active, annulation des réponses obsolètes et mise à jour ciblée des téléchargements.
+- Suppression visible dans l’explorateur avec confirmation.
+- Volumes, noms Docker et données existantes conservés.
+
 ## 0.3.0
 
 - Explorateur affichant dossiers et fichiers.

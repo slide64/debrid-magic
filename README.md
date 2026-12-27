@@ -1,12 +1,15 @@
 [![Developed with ChatGPT](https://img.shields.io/badge/Developed%20with-ChatGPT-10A37F)](https://chatgpt.com/)
 
-# Debrid Magic v0.3
+# Debrid Magic v0.4
 
 Gestionnaire de téléchargements Docker pour AllDebrid. Interface web, téléchargement autonome avec aria2 et choix du dossier de destination.
 
 ## Fonctionnalités
 
-- Liste des magnets AllDebrid et sélection de fichiers.
+- Torrents AllDebrid avec sélection des fichiers et dossiers, individuellement ou en lot.
+- Liens sauvegardés et historique AllDebrid (l’historique doit être activé sur le compte, et ne conserve que trois jours).
+- Sélecteur de destination avec les derniers dossiers utilisés.
+- File de préparation persistante : les liens sont débridés côté serveur et transmis à aria2 en arrière-plan.
 - Téléchargements côté serveur via aria2 et tableau de bord.
 - Explorateur des fichiers et dossiers : navigation, création, renommage, favoris et suppression avec confirmation.
 - Historique et favoris persistants dans SQLite.
@@ -50,6 +53,6 @@ docker compose up -d
 ## Explorateur
 
 - Double-clic : ouvrir un dossier.
-- Clic simple : sélectionner.
+- Clic simple : sélectionner ; boutons Renommer et Supprimer dans la barre d’actions.
 - Clic droit : ouvrir, utiliser comme destination, ajouter aux favoris, renommer ou supprimer.
-- Les favoris sont enregistrés dans `data/app.db`.
+- Les favoris et dernières destinations sont enregistrés dans `data/app.db`. La suppression définitive et la suppression récursive d’un dossier non vide demandent une confirmation.

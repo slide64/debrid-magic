@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 
@@ -25,8 +27,7 @@ def _size(value: int | str | None) -> str:
 @router.get("")
 async def dashboard() -> JSONResponse:
     try:
-        magnets = await alldebrid.magnets()
-        downloads = await aria2.downloads()
+        magnets, downloads = await asyncio.gather(alldebrid.magnets(), aria2.downloads())
 
         ready = sum(1 for item in magnets if int(item.get("statusCode") or 0) == 4)
         active = sum(1 for item in downloads if item.get("status") in {"active", "waiting", "paused"})

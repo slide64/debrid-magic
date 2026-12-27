@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import shutil
 from pathlib import Path, PurePosixPath
 
@@ -16,7 +17,7 @@ class StorageService:
         parts = [
             part
             for part in PurePosixPath(
-                "/" + str(relative or "").replace("\\", "/")
+                "/" + str(relative or "")
             ).parts
             if part not in {"/", ".", ".."}
         ]
@@ -31,7 +32,7 @@ class StorageService:
         return target
 
     def _relative(self, path: Path) -> str:
-        return self.normalize(str(path.relative_to(self.root)))
+        return path.relative_to(self.root).as_posix()
 
     @staticmethod
     def _safe_name(name: str) -> str:
@@ -48,62 +49,56 @@ class StorageService:
 
         return clean
 
-    def list_entries(self, relative: str = "") -> dict:
+    def list_entries(self, relative: str = "", only_folders: bool = False) -> dict:
         target = self.resolve(relative)
-
-        if not target.exists() or not target.is_dir():
+        if not target.is_dir():
             raise AppError("Dossier introuvable.")
 
         entries = []
-
         try:
-            children = sorted(
-                target.iterdir(),
-                key=lambda item: (
-                    not item.is_dir(),
-                    item.name.lower(),
-                ),
-            )
+            with os.scandir(target) as children:
+                for item in children:
+                    try:
+                        # Do not present symlinks as ordinary directories/files.
+                        if item.is_symlink():
+                            continue
+                        is_dir = item.is_dir(follow_symlinks=False)
+                        if only_folders and not is_dir:
+                            continue
+                        entry = {
+                            "name": item.name,
+                            "path": self._relative(Path(item.path)),
+                            "type": "directory" if is_dir else "file",
+                        }
+                        if not only_folders:
+                            stat = item.stat(follow_symlinks=False)
+                            entry.update(
+                                size=0 if is_dir else int(stat.st_size),
+                                modified=int(stat.st_mtime),
+                                extension="" if is_dir else Path(item.name).suffix.lower().lstrip("."),
+                            )
+                        entries.append(entry)
+                    except (FileNotFoundError, PermissionError):
+                        continue
         except PermissionError as exc:
             raise AppError("Accès refusé à ce dossier.") from exc
 
-        for item in children:
-            try:
-                stat = item.stat()
-            except (FileNotFoundError, PermissionError):
-                continue
-
-            entries.append(
-                {
-                    "name": item.name,
-                    "path": self._relative(item),
-                    "type": "directory" if item.is_dir() else "file",
-                    "size": 0 if item.is_dir() else int(stat.st_size),
-                    "modified": int(stat.st_mtime),
-                    "extension": (
-                        item.suffix.lower().lstrip(".")
-                        if item.is_file()
-                        else ""
-                    ),
-                }
-            )
-
-        return {
-            "path": self.normalize(relative),
-            "entries": entries,
-            "folders": [
-                entry
-                for entry in entries
-                if entry["type"] == "directory"
-            ],
-        }
+        entries.sort(key=lambda item: (item["type"] != "directory", item["name"].casefold()))
+        return {"path": self.normalize(relative), "entries": entries,
+                "folders": [entry for entry in entries if entry["type"] == "directory"]}
 
     def list_directories(self, relative: str = "") -> dict:
-        data = self.list_entries(relative)
-        return {
-            "path": data["path"],
-            "folders": data["folders"],
-        }
+        data = self.list_entries(relative, only_folders=True)
+        return {"path": data["path"], "folders": data["folders"]}
+
+    def entry_path(self, relative: str) -> Path:
+        # Resolve the parent but not its last component: deleting a symlink
+        # must never delete the file it points to.
+        raw = str(relative or "")
+        parts = PurePosixPath(raw).parts
+        if not parts or raw.startswith("/") or ".." in parts or "\x00" in raw:
+            raise AppError("Chemin de modification invalide ou racine protégée.")
+        return self.resolve("/".join(parts[:-1])) / parts[-1]
 
     def create_directory(self, parent: str, name: str) -> str:
         clean_name = self._safe_name(name)
@@ -125,16 +120,16 @@ class StorageService:
 
     def rename(self, relative: str, new_name: str) -> str:
         clean_name = self._safe_name(new_name)
-        source = self.resolve(relative)
+        source = self.entry_path(relative)
 
         if source == self.root:
             raise AppError("La racine ne peut pas être renommée.")
-        if not source.exists():
+        if not source.exists() and not source.is_symlink():
             raise AppError("Élément introuvable.")
 
         destination = source.parent / clean_name
 
-        if destination.exists():
+        if destination.exists() or destination.is_symlink():
             raise AppError("Un élément porte déjà ce nom.")
 
         try:
@@ -145,15 +140,17 @@ class StorageService:
         return self._relative(destination)
 
     def delete(self, relative: str, recursive: bool = False) -> None:
-        target = self.resolve(relative)
+        target = self.entry_path(relative)
 
         if target == self.root:
             raise AppError("La racine ne peut pas être supprimée.")
-        if not target.exists():
+        if not target.exists() and not target.is_symlink():
             raise AppError("Élément introuvable.")
 
         try:
-            if target.is_dir():
+            if target.is_symlink():
+                target.unlink()
+            elif target.is_dir():
                 if recursive:
                     shutil.rmtree(target)
                 else:

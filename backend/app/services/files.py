@@ -6,7 +6,8 @@ from typing import Any
 
 def safe_name(name: str) -> str:
     value = str(name or "fichier").replace("/", "_").replace("\\", "_").strip()
-    return "".join(ch for ch in value if ch >= " " and ch not in '<>:"|?*')[:240] or "fichier"
+    value = "".join(ch for ch in value if ch >= " " and ch not in '<>:"|?*')[:240].strip()
+    return value if value and value not in {".", ".."} else "fichier"
 
 
 def flatten(nodes: list[dict[str, Any]], parent: str = "") -> list[dict[str, Any]]:

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 import time
+from pathlib import Path
 
 from fastapi import APIRouter, Form, Query
 from fastapi.responses import JSONResponse
@@ -8,6 +10,8 @@ from pydantic import BaseModel
 
 from app.db.database import connect
 from app.services.storage import storage
+from app.providers.aria2 import aria2
+from app.services.downloads import list_queue
 
 router = APIRouter(prefix="/api/storage", tags=["storage"])
 
@@ -18,9 +22,9 @@ class RenameRequest(BaseModel):
 
 
 @router.get("")
-async def list_storage(path: str = "") -> JSONResponse:
+def list_storage(path: str = "", folders_only: bool = False) -> JSONResponse:
     try:
-        return JSONResponse({"ok": True, **storage.list_entries(path)})
+        return JSONResponse({"ok": True, **(storage.list_directories(path) if folders_only else storage.list_entries(path))})
     except Exception as exc:
         return JSONResponse(
             {"ok": False, "error": str(exc)},
@@ -29,7 +33,7 @@ async def list_storage(path: str = "") -> JSONResponse:
 
 
 @router.post("/directories")
-async def create_directory(
+def create_directory(
     parent: str = Form(""),
     name: str = Form(...),
 ) -> JSONResponse:
@@ -44,7 +48,7 @@ async def create_directory(
 
 
 @router.patch("/entries")
-async def rename_entry(request: RenameRequest) -> JSONResponse:
+def rename_entry(request: RenameRequest) -> JSONResponse:
     try:
         path = storage.rename(request.path, request.new_name)
         return JSONResponse({"ok": True, "path": path})
@@ -61,7 +65,29 @@ async def delete_entry(
     recursive: bool = Query(False),
 ) -> JSONResponse:
     try:
-        storage.delete(path, recursive=recursive)
+        target = await asyncio.to_thread(storage.entry_path, path)
+        # Prevent deletion of a file/directory used by a known active, waiting or
+        # paused aria2 download. Refuse if aria2 cannot be inspected.
+        # Also guard the destination of preparation jobs not yet handed to aria2.
+        for job in await asyncio.to_thread(list_queue):
+            if job["state"] not in {"pending", "processing"}:
+                continue
+            relative = "/".join(part for part in (job["destination"], job["relative_dir"]) if part)
+            destination = await asyncio.to_thread(storage.resolve, relative)
+            if (target == destination or target in destination.parents
+                    or (job["kind"] == "file" and job["filename"] and target == destination / job["filename"])):
+                raise ValueError("Des téléchargements sont en préparation dans cet emplacement.")
+        downloads = await aria2.downloads()
+        for item in downloads:
+            if item.get("status") not in {"active", "waiting", "paused"}:
+                continue
+            for file in item.get("files", []):
+                if not file.get("path"):
+                    continue
+                active = Path(file["path"])
+                if active == target or target in active.parents:
+                    raise ValueError("Un téléchargement utilise cet élément. Arrête-le avant de le supprimer.")
+        await asyncio.to_thread(storage.delete, path, recursive)
         return JSONResponse({"ok": True})
     except Exception as exc:
         return JSONResponse(
@@ -71,7 +97,7 @@ async def delete_entry(
 
 
 @router.get("/favorites")
-async def list_favorites() -> JSONResponse:
+def list_favorites() -> JSONResponse:
     with connect() as connection:
         rows = connection.execute(
             """
@@ -90,7 +116,7 @@ async def list_favorites() -> JSONResponse:
 
 
 @router.post("/favorites")
-async def add_favorite(
+def add_favorite(
     path: str = Form(...),
     label: str = Form(""),
 ) -> JSONResponse:
@@ -133,7 +159,7 @@ async def add_favorite(
 
 
 @router.delete("/favorites")
-async def delete_favorite(path: str = Query(...)) -> JSONResponse:
+def delete_favorite(path: str = Query(...)) -> JSONResponse:
     relative = storage.normalize(path)
 
     with connect() as connection:
@@ -143,3 +169,27 @@ async def delete_favorite(path: str = Query(...)) -> JSONResponse:
         )
 
     return JSONResponse({"ok": True})
+
+
+@router.get("/recent")
+def recent_destinations() -> JSONResponse:
+    with connect() as connection:
+        recent = connection.execute(
+            "SELECT path FROM recent_destinations ORDER BY last_used DESC LIMIT 50"
+        ).fetchall()
+        history = connection.execute(
+            "SELECT destination AS path FROM download_history GROUP BY destination ORDER BY MAX(id) DESC LIMIT 30"
+        ).fetchall()
+    paths = []
+    for row in [*recent, *history]:
+        path = row["path"]
+        if path in paths:
+            continue
+        try:
+            if storage.resolve(path).is_dir():
+                paths.append(path)
+        except Exception:
+            continue
+        if len(paths) == 8:
+            break
+    return JSONResponse({"ok": True, "recent": paths})

@@ -138,3 +138,91 @@
     font-size:12px
   }
 }
+
+/* v0.4 – shared selection and destination controls */
+[hidden]{display:none!important}
+:focus-visible{outline:2px solid var(--blue);outline-offset:3px}
+.sidebar .nav-icon{width:24px;flex-shrink:0;text-align:center;font-size:17px}
+nav button.active{box-shadow:inset 3px 0 var(--accent)}
+.dot.bad{background:var(--red)}
+.selection-toolbar{
+  position:sticky;top:93px;z-index:6;gap:12px;min-height:64px;
+  box-shadow:0 6px 18px rgba(0,0,0,.13)
+}
+.selection-toolbar #batch-download{min-width:144px}
+.selection-toolbar .check-label{display:flex;align-items:center;gap:7px;white-space:nowrap;color:var(--text);font-size:13px}
+.select-check{appearance:auto;width:19px;height:19px;min-width:19px;flex:0 0 19px;margin:0;accent-color:var(--accent);cursor:pointer}
+.select-check:disabled{opacity:.42;cursor:not-allowed}
+.selection-toolbar input.select-check{padding:0;min-width:19px;flex:0 0 19px}
+.selection-count{font-size:13px;color:var(--muted);font-weight:600;white-space:nowrap}
+.clear-selection{padding:8px 10px}
+.selection-toolbar input[type="search"]{min-width:180px;flex:1}
+.source-tabs{display:flex;gap:3px;padding:3px;background:var(--bg);border:1px solid var(--border);border-radius:11px}
+.source-tabs button{font-size:12px;padding:8px 10px;color:var(--muted);background:transparent}
+.source-tabs button.active{background:var(--panel2);color:var(--text)}
+.selection-list{display:flex;flex-direction:column;gap:8px}
+.torrent-item,.link-row{background:var(--panel);border:1px solid var(--border);border-radius:12px;overflow:hidden}
+.torrent-item.is-selected,.link-row.is-selected{border-color:rgba(244,123,63,.65)}
+.torrent-row{display:flex;align-items:center;gap:12px;padding:13px 15px;min-height:64px;min-width:0}
+.torrent-row:hover{background:rgba(255,255,255,.025)}
+.torrent-name{padding:7px 0;text-align:left;background:none;color:var(--text);border:0;font:inherit;font-weight:700;overflow-wrap:anywhere;line-height:1.45}
+.torrent-name:hover{background:none;color:var(--accent2)}
+.torrent-name:disabled{cursor:default;opacity:1;color:var(--text)}
+.expand-toggle{width:30px;height:32px;padding:0;flex:0 0 30px;background:var(--panel2);color:var(--text);font-size:23px;line-height:1}
+.expand-toggle:hover{background:var(--border)}
+.item-symbol{width:30px;flex:0 0 30px;height:30px;display:grid;place-items:center;background:rgba(244,123,63,.11);color:var(--accent);border-radius:8px}
+.item-size{color:var(--muted);font-size:13px;white-space:nowrap;margin-left:auto}
+.torrent-row>.badge{min-width:66px;text-align:center;flex-shrink:0;max-width:180px}
+.badge.failed{color:var(--red);background:rgba(255,104,117,.12)}
+.torrent-files{border-top:1px solid var(--border);background:rgba(9,12,18,.38);padding:10px 16px 12px 42px}
+.file-tree{max-height:430px;overflow:auto;padding-right:3px}
+.file-folder{margin:2px 0}
+.file-folder summary{list-style:none;display:flex;align-items:center;gap:10px;min-height:40px;padding:5px 7px;border-radius:8px;cursor:pointer}
+.file-folder summary::-webkit-details-marker{display:none}
+.file-folder summary:hover,.tree-file:hover{background:var(--panel2)}
+.tree-chevron{width:14px;flex:0 0 14px;color:var(--muted);text-align:center}
+.tree-chevron::before{content:"›";font-size:18px}
+.file-folder[open]>summary>.tree-chevron::before{content:"⌄"}
+.tree-children{margin-left:17px;padding-left:9px;border-left:1px solid var(--border)}
+.tree-file{display:flex;align-items:center;gap:10px;min-height:39px;padding:5px 7px 5px 21px;border-radius:8px;font-size:13px}
+.tree-file .grow{overflow-wrap:anywhere;line-height:1.4}
+.tree-icon{font-size:16px;flex-shrink:0}
+.file-folder strong{min-width:0;overflow-wrap:anywhere;font-size:13px}
+.inline-loading{padding:20px;text-align:center;color:var(--muted);font-size:13px}
+.notice{padding:12px 15px;border:1px solid rgba(244,123,63,.3);color:#ffc19e;background:rgba(244,123,63,.08);border-radius:10px;margin-bottom:12px;font-size:13px}
+.recent-destinations{border:1px solid var(--border);background:var(--bg);padding:12px;border-radius:12px;margin-bottom:15px}
+.recent-destinations h3{margin:0 0 9px;color:var(--muted);font-size:13px;font-weight:600}
+.recent-list{display:flex;gap:8px;flex-wrap:wrap}
+.recent-chip{font-size:13px;text-align:left;background:var(--panel2);border:1px solid var(--border);color:var(--text);overflow-wrap:anywhere;max-width:100%}
+.folder-current{font-size:13px;overflow-wrap:anywhere;color:var(--muted);margin:0 0 10px}
+.folder-card{min-height:72px;max-width:100%;overflow-wrap:anywhere;justify-content:center;text-align:left}
+.folder-card strong{min-width:0;max-width:100%;overflow-wrap:anywhere}
+.modal-footer{display:flex;justify-content:flex-end;gap:10px;border-top:1px solid var(--border);padding-top:16px;margin-top:16px;position:sticky;bottom:-19px;background:var(--panel);padding-bottom:8px;z-index:2}
+.explorer-actions{padding:8px 12px;background:transparent;border:0;margin-bottom:6px}
+.percent{font-size:13px;color:var(--muted);min-width:36px;text-align:right}
+.toast{max-width:min(500px,calc(100vw - 44px));overflow-wrap:anywhere}
+@media(max-width:1000px){.selection-toolbar{flex-wrap:wrap}.selection-toolbar .source-tabs{order:6}.selection-toolbar input[type="search"]{order:7}}
+@media(max-width:760px){
+  .sidebar nav button span{display:inline}
+  .sidebar nav button{white-space:nowrap;align-items:center;padding:9px 10px;font-size:12px;gap:5px}
+  .sidebar .nav-icon{width:16px}
+  .selection-toolbar{position:static;gap:8px}
+  .selection-toolbar #batch-download{min-width:120px}
+  .selection-toolbar .source-tabs{width:100%;justify-content:space-between}
+  .selection-toolbar input[type="search"]{width:100%}
+  .torrent-row{gap:7px;padding:11px 9px;flex-wrap:wrap}
+  .torrent-row .item-symbol{display:none}
+  .torrent-name{flex:1 1 50%;font-size:13px}
+  .torrent-row .item-size{font-size:12px}
+  .torrent-row>.badge{min-width:0;font-size:11px}
+  .torrent-files{padding:8px 7px 9px 15px}
+  .tree-children{margin-left:9px;padding-left:5px}
+  .tree-file{padding-left:12px;gap:7px}
+  .file-tree{max-height:360px}
+  .modal{padding:9px}
+  .modal-card{max-height:92vh}
+  .folder-list{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .folder-toolbar .breadcrumbs{min-width:100px}
+  .download-card{gap:8px}
+  .percent{text-align:left}
+}
