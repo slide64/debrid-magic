@@ -249,3 +249,7 @@ nav button.active{box-shadow:inset 3px 0 var(--accent)}
 .modal-footer { flex-wrap:wrap; }
 
 .location-form input, .location-form select { padding:10px 12px; border:1px solid var(--border); border-radius:8px; background:var(--panel2); color:var(--text); font:inherit; }
+
+/* Browser downloads use the same primary-button geometry in green. */
+button.success { background:#15803d; color:#fff; }
+button.success:hover:not(:disabled) { background:#166534; }

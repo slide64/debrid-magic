@@ -1,6 +1,6 @@
 [![Developed with ChatGPT](https://img.shields.io/badge/Developed%20with-ChatGPT-10A37F)](https://chatgpt.com/)
 
-# Debrid Magic v0.5.3
+# Debrid Magic v0.5.4
 
 Gestionnaire de téléchargements Docker pour AllDebrid. Interface web, téléchargement autonome avec aria2 et choix du dossier de destination.
 
@@ -62,8 +62,8 @@ docker compose up -d
 
 Dans **Stockages**, ajoute un dossier local ou un partage SMB/NFS, donne-lui un nom.
 Les stockages disponibles sont proposés dans **Explorateur** et dans **Télécharger**.
-Tu peux les renommer et retirer un stockage sans supprimer son contenu. Le stockage
-initial reste protégé pour conserver les chemins de téléchargement existants.
+Tu peux les renommer et retirer un stockage sans supprimer son contenu. Seuls les stockages nommés sont affichés comme destinations. Le stockage
+initial historique est conservé en arrière-plan pour les anciens téléchargements.
 
 ### Les deux stockages locaux
 

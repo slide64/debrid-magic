@@ -130,6 +130,18 @@ class NewFeatures(unittest.IsolatedAsyncioTestCase):
             registry.local_path("zima_media","Outside",selecting=True)
         self.assertEqual(storage_module.storage.resolve(""),self.root)
 
+    async def test_named_recent_destinations_exclude_legacy(self):
+        result = await self.client.post("/api/locations",json={"label":"Films","source":"extra","path":"Films"})
+        virtual = "@" + result.json()["id"]
+        with database.connect() as db:
+            db.execute("INSERT INTO recent_destinations(path,last_used) VALUES (?,?)",(virtual,1))
+            for n in range(10):
+                folder = self.root / str(n)
+                folder.mkdir()
+                db.execute("INSERT INTO recent_destinations(path,last_used) VALUES (?,?)",(str(n),n+2))
+        response = await self.client.get("/api/storage/recent",params={"named_only":"true"})
+        self.assertEqual(response.json()["recent"],[virtual])
+
     async def test_reject_outside_local_root(self):
         response = await self.client.post("/api/locations",json={"label":"escape","source":"extra","path":"../"})
         self.assertEqual(response.status_code,400)

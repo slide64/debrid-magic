@@ -186,13 +186,17 @@ def delete_favorite(path: str = Query(...)) -> JSONResponse:
 
 
 @router.get("/recent")
-def recent_destinations() -> JSONResponse:
+def recent_destinations(named_only: bool = False) -> JSONResponse:
+    # Filter before the LIMIT so hidden legacy destinations cannot crowd out
+    # the named locations in the picker. Keep the historical API compatible.
+    recent_where = " WHERE path LIKE '@%'" if named_only else ""
+    history_where = " WHERE destination LIKE '@%'" if named_only else ""
     with connect() as connection:
         recent = connection.execute(
-            "SELECT path FROM recent_destinations ORDER BY last_used DESC LIMIT 50"
+            "SELECT path FROM recent_destinations" + recent_where + " ORDER BY last_used DESC LIMIT 50"
         ).fetchall()
         history = connection.execute(
-            "SELECT destination AS path FROM download_history GROUP BY destination ORDER BY MAX(id) DESC LIMIT 30"
+            "SELECT destination AS path FROM download_history" + history_where + " GROUP BY destination ORDER BY MAX(id) DESC LIMIT 30"
         ).fetchall()
     paths = []
     for row in [*recent, *history]:
@@ -201,6 +205,8 @@ def recent_destinations() -> JSONResponse:
             continue
         try:
             first = path.split("/", 1)[0]
+            if named_only and not re.fullmatch(r"@[0-9a-f]{32}", first):
+                continue
             if re.fullmatch(r"@[0-9a-f]{32}", first) and get_location(first[1:])["kind"] != "local":
                 # Only test the kernel mount table here; selecting the folder
                 # verifies its accessibility independently.

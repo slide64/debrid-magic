@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Debrid Magic</title>
-  <link rel="stylesheet" href="/static/style.css?v=0.5.3">
+  <link rel="stylesheet" href="/static/style.css?v=0.5.4">
 </head>
 <body>
 <div class="shell">
@@ -47,8 +47,8 @@
     </div>
     <div id="folder-path" class="folder-current"></div>
     <div id="folder-list" class="folder-list"></div>
-    <form id="folder-create-form" class="create-folder"><input id="folder-name" placeholder="Nouveau dossier" required><button>Créer ici</button></form>
-    <div class="modal-footer"><button id="folder-cancel" class="secondary">Annuler</button><button id="folder-pc" class="secondary">⇩ Télécharger sur ce PC</button><button id="folder-choose" disabled>⇩ Télécharger ici</button></div>
+    <form id="folder-create-form" class="create-folder hidden"><input id="folder-name" placeholder="Nouveau dossier" required><button>Créer ici</button></form>
+    <div class="modal-footer"><button id="folder-cancel" class="secondary">Annuler</button><button id="folder-pc" class="success">⇩ Télécharger sur ce PC</button><button id="folder-choose" disabled>⇩ Télécharger ici</button></div>
   </section>
 </div>
 
@@ -57,7 +57,7 @@
   <section class="modal-card" role="dialog" aria-modal="true" aria-labelledby="browser-title">
     <div class="modal-head"><div><h2 id="browser-title">Télécharger sur ce PC</h2><p>Le navigateur télécharge directement les fichiers. Autorise les téléchargements multiples si nécessaire.</p></div><button id="browser-close" class="secondary">Fermer</button></div>
     <div id="browser-files" class="browser-files"></div>
-    <div class="modal-footer"><button id="browser-all">⇩ Tout télécharger</button></div>
+    <div class="modal-footer"><button id="browser-all" class="success">⇩ Tout télécharger</button></div>
   </section>
 </div>
 
@@ -80,6 +80,6 @@
   </section>
 </div>
 <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
-<script src="/static/app.js?v=0.5.3" defer></script>
+<script src="/static/app.js?v=0.5.4" defer></script>
 </body>
 </html>

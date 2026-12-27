@@ -344,26 +344,39 @@ function clearSelection(kind = state.route) {
   updateSelection();
 }
 
+function namedLocations(locations = state.locations) {
+  return locations.filter(loc => loc.id !== "default" && loc.virtual_path);
+}
 function pathLocation(path) {
   const part = String(path || "").split("/")[0];
-  return state.locations.find(loc => loc.virtual_path && loc.virtual_path === part) ||
-    state.locations.find(loc => loc.id === "default") || {label: "Stockage local", virtual_path: ""};
+  return namedLocations().find(loc => loc.virtual_path === part) || null;
+}
+function isNamedDestination(path) {
+  return !!pathLocation(path)?.available;
+}
+function preferredNamedPath(preferred) {
+  if (isNamedDestination(preferred)) return preferred;
+  return namedLocations().find(loc => loc.available)?.virtual_path ?? null;
 }
 function visiblePath(path) {
-  const loc = pathLocation(path), tail = loc.virtual_path ? path.slice(loc.virtual_path.length).replace(/^\//, "") : path;
+  const loc = pathLocation(path);
+  if (!loc) return path ? "Ancienne destination / " + path : "Ancienne destination";
+  const tail = path.slice(loc.virtual_path.length).replace(/^\//, "");
   return loc.label + (tail ? " / " + tail : "");
 }
 async function loadLocations(options = {}) {
   const data = await api("/api/locations", options);
-  state.locations = data.locations || []; state.locationSources = data.sources || []; state.mountEnabled = data.mount_enabled;
+  state.locations = namedLocations(data.locations || []); state.locationSources = data.sources || []; state.mountEnabled = data.mount_enabled;
   return data;
 }
 function locationChips(path, attr) {
   const current = pathLocation(path);
-  return state.locations.map(loc => `<button class="secondary location-chip ${loc.id === current.id ? "chosen" : ""}" ${attr}="${esc(loc.virtual_path)}" title="${esc(loc.available ? loc.kind.toUpperCase() : "Indisponible")}" ${loc.available ? "" : "disabled"}>${loc.kind === "local" ? "▣" : "▤"} ${esc(loc.label)}${loc.available ? "" : " · Hors ligne"}</button>`).join("");
+  return namedLocations().map(loc => `<button class="secondary location-chip ${loc.id === current?.id ? "chosen" : ""}" ${attr}="${esc(loc.virtual_path)}" title="${esc(loc.available ? loc.kind.toUpperCase() : "Indisponible")}" ${loc.available ? "" : "disabled"}>${loc.kind === "local" ? "▣" : "▤"} ${esc(loc.label)}${loc.available ? "" : " · Hors ligne"}</button>`).join("");
 }
 function breadcrumbs(path, attr) {
-  const loc = pathLocation(path), root = loc.virtual_path;
+  const loc = pathLocation(path);
+  if (!loc) return "";
+  const root = loc.virtual_path;
   let accumulated = root;
   const tail = root ? path.slice(root.length) : path;
   return `<button class="crumb" ${attr}="${esc(root)}">${esc(loc.label)}</button>` +
@@ -372,45 +385,71 @@ function breadcrumbs(path, attr) {
       return `<span>›</span><button class="crumb" ${attr}="${esc(accumulated)}">${esc(part)}</button>`;
     }).join("");
 }
+function resetPicker(path = null) {
+  state.pickerValid = false;
+  state.pickerPath = path || "";
+  $("folder-choose").disabled = true;
+  $("folder-parent").disabled = true;
+  $("folder-create-form").classList.add("hidden");
+  $("folder-path").textContent = path ? visiblePath(path) : "";
+  $("folder-crumbs").innerHTML = path ? breadcrumbs(path, "data-picker-path") : "";
+  $("picker-locations").innerHTML = locationChips(path, "data-picker-path");
+}
 async function openFolder(batch) {
   if (!batch.items.length && !batch.torrents.length) return;
-  state.pendingBatch = batch; state.pickerValid = false;
+  state.pickerRequest?.abort();
+  state.pendingBatch = batch;
   $("batch-summary").textContent = batch.summary;
   $("folder-modal").classList.remove("hidden"); $("folder-modal").setAttribute("aria-hidden", "false");
   $("recent-destinations").classList.add("hidden");
-  $("folder-choose").disabled = true; $("folder-pc").disabled = false;
+  $("recent-list").innerHTML = "";
+  resetPicker();
   $("picker-locations").innerHTML = "";
+  $("folder-list").innerHTML = '<div class="inline-loading">Chargement…</div>';
+  $("folder-pc").disabled = false;
   const pending = batch;
-  try { await loadLocations(); } catch (error) { toast(error.message, true); }
-  if (state.pendingBatch !== pending) return;
-  $("picker-locations").innerHTML = locationChips(state.destination, "data-picker-path");
-  api("/api/storage/recent").then(data => {
+  try { await loadLocations(); }
+  catch (error) {
     if (state.pendingBatch !== pending) return;
-    $("recent-list").innerHTML = (data.recent || []).map(path => `<button class="recent-chip" data-picker-path="${esc(path)}">◷ ${esc(visiblePath(path))}</button>`).join("");
-    $("recent-destinations").classList.toggle("hidden", !(data.recent || []).length);
+    $("folder-list").innerHTML = `<div class="empty error">${esc(error.message)}</div>`;
+    return;
+  }
+  if (state.pendingBatch !== pending) return;
+  const destination = preferredNamedPath(state.destination);
+  $("picker-locations").innerHTML = locationChips(destination, "data-picker-path");
+  api("/api/storage/recent?named_only=true").then(data => {
+    if (state.pendingBatch !== pending) return;
+    const recent = (data.recent || []).filter(isNamedDestination);
+    $("recent-list").innerHTML = recent.map(path => `<button class="recent-chip" data-picker-path="${esc(path)}">◷ ${esc(visiblePath(path))}</button>`).join("");
+    $("recent-destinations").classList.toggle("hidden", !recent.length);
   }).catch(() => {});
-  await browse(state.destination, true);
+  await browse(destination, true);
 }
-async function browse(path = "", fallback = false) {
+async function browse(path = null, fallback = false) {
   state.pickerRequest?.abort();
   const controller = new AbortController(); state.pickerRequest = controller;
-  state.pickerValid = false; $("folder-choose").disabled = true; $("folder-parent").disabled = true;
-  state.pickerPath = path; $("folder-path").textContent = visiblePath(path);
-  $("folder-crumbs").innerHTML = breadcrumbs(path, "data-picker-path");
-  $("picker-locations").innerHTML = locationChips(path, "data-picker-path");
+  if (!state.pendingBatch) return;
+  resetPicker(path);
+  if (!isNamedDestination(path)) {
+    $("folder-list").innerHTML = '<div class="empty">Aucun stockage disponible. Ajoute ou reconnecte un stockage dans le menu Stockages, ou télécharge sur ce PC.</div>';
+    return;
+  }
   $("folder-list").innerHTML = '<div class="inline-loading">Chargement…</div>';
   try {
     const data = await api(`/api/storage?folders_only=true&path=${encodeURIComponent(path)}`, {signal: controller.signal});
     if (state.pickerRequest !== controller || !state.pendingBatch) return;
+    if (!isNamedDestination(data.path)) throw new Error("Destination non autorisée.");
     state.pickerPath = data.path; state.pickerValid = true;
     $("folder-path").textContent = visiblePath(data.path);
     $("folder-crumbs").innerHTML = breadcrumbs(data.path, "data-picker-path");
     $("folder-parent").disabled = parentPath(data.path) === data.path;
     $("folder-choose").disabled = state.submitting;
+    $("folder-create-form").classList.remove("hidden");
     $("folder-list").innerHTML = (data.folders || []).map(folder => `<button class="folder-card" data-picker-path="${esc(folder.path)}"><span>📁</span><strong>${esc(folder.name)}</strong></button>`).join("") || '<div class="empty">Aucun sous-dossier.</div>';
   } catch (error) {
     if (abortError(error) || !state.pendingBatch || state.pickerRequest !== controller) return;
-    if (fallback && path && !/^@[a-f0-9]{32}(?:\/|$)/.test(path)) return browse("");
+    const root = pathLocation(path)?.virtual_path;
+    if (fallback && root && root !== path) return browse(root);
     $("folder-list").innerHTML = `<div class="empty error">${esc(error.message)}</div>`;
     $("folder-parent").disabled = parentPath(state.pickerPath) === state.pickerPath;
   }
@@ -421,7 +460,7 @@ function closeFolder() {
   $("folder-modal").classList.add("hidden"); $("folder-modal").setAttribute("aria-hidden", "true");
 }
 async function submitBatch() {
-  if (!state.pendingBatch || !state.pickerValid || state.submitting) return;
+  if (!state.pendingBatch || !state.pickerValid || !isNamedDestination(state.pickerPath) || state.submitting) return;
   const batch = state.pendingBatch, destination = state.pickerPath;
   state.submitting = true; $("folder-pc").disabled = true; $("folder-choose").disabled = true; $("folder-choose").textContent = "Envoi…";
   try {
@@ -581,7 +620,8 @@ async function loadFavorites(force = false) {
   catch { state.favorites = []; }
 }
 function favoritesHtml() {
-  return state.favorites.length ? `<section class="favorite-bar"><span>Favoris</span>${state.favorites.map(favorite => `<button class="favorite-chip" data-storage-path="${esc(favorite.path)}" title="/${esc(favorite.path)}">★ ${esc(favorite.label)}</button>`).join("")}</section>` : "";
+  const favorites = state.favorites.filter(favorite => isNamedDestination(favorite.path));
+  return favorites.length ? `<section class="favorite-bar"><span>Favoris</span>${favorites.map(favorite => `<button class="favorite-chip" data-storage-path="${esc(favorite.path)}" title="/${esc(favorite.path)}">★ ${esc(favorite.label)}</button>`).join("")}</section>` : "";
 }
 function selectStorageRow(row) {
   app.querySelectorAll(".explorer-row.selected").forEach(el => el.classList.remove("selected"));
@@ -599,11 +639,18 @@ async function storageView(path = "", scope = state.scope) {
   try {
     await loadLocations({signal: controller.signal});
     if (!alive(scope) || state.explorerRequest !== controller) return;
+    path = preferredNamedPath(path);
+    if (!path) {
+      state.folder = "";
+      app.innerHTML = `<div class="location-chips">${locationChips(null, "data-storage-path")}</div><div class="empty">Aucun stockage disponible.<div class="actions" style="justify-content:center;margin-top:12px"><button data-go="locations">Gérer les stockages</button></div></div>`;
+      return;
+    }
     app.innerHTML = `<div class="location-chips">${locationChips(path, "data-storage-path")}</div><div class="loading">Chargement…</div>`;
     const [data] = await Promise.all([
       api(`/api/storage?path=${encodeURIComponent(path)}`, {signal: controller.signal}), loadFavorites()
     ]);
     if (!alive(scope) || state.explorerRequest !== controller) return;
+    if (!isNamedDestination(data.path)) throw new Error("Destination non autorisée.");
     state.folder = data.path;
     app.innerHTML = `<div class="location-chips">${locationChips(data.path, "data-storage-path")}</div>` + favoritesHtml() + `<div class="toolbar explorer-toolbar">
       <button class="secondary" data-storage-path="${esc(parentPath(data.path))}" ${parentPath(data.path) === data.path ? "disabled" : ""}>↑ Parent</button>
@@ -611,7 +658,7 @@ async function storageView(path = "", scope = state.scope) {
       <button class="secondary" id="explorer-destination">Utiliser comme destination</button>
       <button class="secondary" id="explorer-favorite" ${data.path ? "" : "disabled"}>${state.favorites.some(f => f.path === data.path) ? "★ Retirer des favoris" : "☆ Ajouter aux favoris"}</button>
     </div>
-    <div class="toolbar explorer-actions"><button class="secondary" id="explorer-file-pc" disabled>⇩ Télécharger sur ce PC</button><button class="secondary" id="explorer-rename" disabled>Renommer</button><button class="danger" id="explorer-delete" disabled>Supprimer</button></div>
+    <div class="toolbar explorer-actions"><button class="success" id="explorer-file-pc" disabled>⇩ Télécharger sur ce PC</button><button class="secondary" id="explorer-rename" disabled>Renommer</button><button class="danger" id="explorer-delete" disabled>Supprimer</button></div>
     <section class="explorer-table"><div class="explorer-head"><span>Nom</span><span>Taille</span><span>Modifié</span></div>
       <div id="explorer-entries">${(data.entries || []).map(entry => `<article class="explorer-row" tabindex="0" data-entry='${esc(JSON.stringify(entry))}'>
       <div class="entry-name"><span class="entry-icon">${entryIcon(entry)}</span><strong title="${esc(entry.name)}">${esc(entry.name)}</strong></div><span>${entry.type === "directory" ? "—" : fmt(entry.size)}</span><span>${dateTime(entry.modified)}</span></article>`).join("") || '<div class="empty">Ce dossier est vide.</div>'}</div>
@@ -619,6 +666,7 @@ async function storageView(path = "", scope = state.scope) {
   } catch (error) { if (alive(scope) && state.explorerRequest === controller && !abortError(error)) app.innerHTML = `<div class="location-chips">${locationChips(path, "data-storage-path")}</div><div class="empty error">${esc(error.message)}</div>`; }
 }
 function useDestination(path) {
+  if (!isNamedDestination(path)) return;
   state.destination = path; localStorage.setItem("bebrid-destination", path); toast("Destination : " + visiblePath(path));
 }
 async function favoritePath(path, remove = false) {
@@ -681,14 +729,14 @@ async function locations(scope) {
   try {
     const data = await loadLocations({signal: scope.controller.signal});
     if (!alive(scope)) return;
-    app.innerHTML = `<section class="location-list">${state.locations.map(loc => `
+    app.innerHTML = `<section class="location-list">${namedLocations().map(loc => `
       <article class="panel location-row">
         <div><strong>${esc(loc.label)}</strong> <span class="location-status ${loc.available ? "online" : "offline"}">${loc.available ? (loc.kind === "local" ? "Disponible" : "Monté") : "Hors ligne"}</span>
-        <p>${loc.kind === "local" ? (loc.id === "default" ? "Stockage initial" : esc(state.locationSources.find(s => s.id === loc.source)?.label || "Stockage local") + " / " + esc(loc.path)) : esc(loc.kind.toUpperCase() + " · " + loc.server + " / " + loc.share)}</p></div>
+        <p>${loc.kind === "local" ? (esc(state.locationSources.find(s => s.id === loc.source)?.label || "Dossier local") + (loc.path ? " / " + esc(loc.path) : "")) : esc(loc.kind.toUpperCase() + " · " + loc.server + " / " + loc.share)}</p></div>
         <div class="actions"><button class="secondary" data-location-open="${esc(loc.id)}" ${loc.available ? "" : "disabled"}>Explorer</button>
         <button class="secondary" data-location-rename="${esc(loc.id)}">Renommer</button>
         ${loc.kind !== "local" ? `<button class="secondary" data-location-connect="${esc(loc.id)}">Reconnecter</button>` : ""}
-        ${loc.id !== "default" ? `<button class="danger" data-location-remove="${esc(loc.id)}">Retirer</button>` : ""}</div>
+        <button class="danger" data-location-remove="${esc(loc.id)}">Retirer</button></div>
       </article>`).join("")}</section>
       <section class="panel location-panel"><h2>Ajouter un stockage</h2>
       <form id="location-form" class="location-form">
@@ -714,7 +762,7 @@ async function locations(scope) {
     $("location-source").onchange = () => { $("location-path").value = ""; browseLocal(); };
     $("location-parent").onclick = () => { $("location-path").value = parentPath($("location-path").value); browseLocal(); };
     $("location-browse").onclick = browseLocal;
-    if (state.locationSources.some(s => s.id === "zima_data")) $("location-source").value = "zima_data";
+    if (state.locationSources.some(s => s.id === "zima_download")) $("location-source").value = "zima_download";
     locationFields(); browseLocal();
   } catch (error) { if (alive(scope) && !abortError(error)) errorView(error); }
 }
@@ -850,12 +898,12 @@ app.addEventListener("submit", async event => {
 $("refresh-view").onclick = () => navigate(state.route, true);
 document.querySelectorAll("[data-route]").forEach(button => button.onclick = () => navigate(button.dataset.route));
 $("folder-modal").addEventListener("click", event => {
-  const button = event.target.closest("[data-picker-path]"); if (button) browse(button.dataset.pickerPath);
+  const button = event.target.closest("[data-picker-path]"); if (button && !button.disabled && !state.submitting) browse(button.dataset.pickerPath);
 });
 $("folder-close").onclick = $("folder-close-backdrop").onclick = $("folder-cancel").onclick = closeFolder;
 $("folder-parent").onclick = () => browse(parentPath(state.pickerPath));
 $("folder-create-form").onsubmit = async event => {
-  event.preventDefault(); if (!state.pickerValid || state.submitting) return;
+  event.preventDefault(); if (!state.pickerValid || !isNamedDestination(state.pickerPath) || state.submitting) return;
   const path = state.pickerPath, body = new FormData(); body.append("parent", path); body.append("name", $("folder-name").value);
   try { await api("/api/storage/directories", {method:"POST", body}); $("folder-name").value = ""; if (state.pendingBatch) browse(path); toast("Dossier créé"); } catch (error) { toast(error.message, true); }
 };

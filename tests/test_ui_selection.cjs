@@ -59,3 +59,71 @@ test("obsolete navigation scope cannot update current view", () => {
   })()`);
   assert.deepEqual(JSON.parse(result),{valid:true,old:false});
 });
+
+const anime = "@" + "a".repeat(32);
+const films = "@" + "b".repeat(32);
+const legacy = {id:"default", virtual_path:"", label:"Stockage local", kind:"local", available:true};
+const namedA = {id:"a".repeat(32), virtual_path:anime, label:"Animes", kind:"local", available:true};
+const namedB = {id:"b".repeat(32), virtual_path:films, label:"Films", kind:"local", available:true};
+
+function pickerContext(locations, destination = "", recent = []) {
+  const elements = new Map(), requests = [];
+  function element(id) {
+    if (!elements.has(id)) {
+      const flags = new Set();
+      elements.set(id, {innerHTML:"", textContent:"", disabled:false,
+        classList:{add:k=>flags.add(k), remove:k=>flags.delete(k),
+          toggle:(k,force)=>force?flags.add(k):flags.delete(k), contains:k=>flags.has(k)},
+        setAttribute:()=>{}});
+    }
+    return elements.get(id);
+  }
+  const ctx=vm.createContext({
+    document:{getElementById:element}, localStorage:{getItem:()=>destination},
+    URL,Map,Set,AbortController,
+    fetch:async url=>{
+      requests.push(url);
+      const data = url==="/api/locations" ? {locations,sources:[]} :
+        url.startsWith("/api/storage/recent") ? {recent} :
+        {path:decodeURIComponent(url.split("&path=")[1]),folders:[]};
+      return {ok:true,json:async()=>data};
+    }
+  });
+  vm.runInContext(logic,ctx);
+  return {ctx,element,requests};
+}
+test("destination picker ignores legacy local root and keeps only named recent paths", async () => {
+  const {ctx,element,requests}=pickerContext([legacy,namedA,namedB], "old-folder", ["old-folder",films]);
+  await vm.runInContext('openFolder({items:[],torrents:["1"],summary:"1 torrent"})',ctx);
+  assert.ok(element("picker-locations").innerHTML.includes("Animes"));
+  assert.ok(element("picker-locations").innerHTML.includes("Films"));
+  assert.ok(!element("picker-locations").innerHTML.includes("Stockage local"));
+  assert.equal(element("folder-path").textContent,"Animes");
+  assert.ok(requests.some(url=>url.includes(encodeURIComponent(anime))));
+  assert.ok(!requests.some(url=>url.endsWith("old-folder")));
+  assert.ok(element("recent-list").innerHTML.includes("Films"));
+  assert.ok(!element("recent-list").innerHTML.includes("old-folder"));
+  assert.equal(element("folder-choose").disabled,false);
+});
+test("last selected named folder is restored", async () => {
+  const {ctx,element,requests}=pickerContext([legacy,namedA,namedB], films+"/Series");
+  await vm.runInContext('openFolder({items:[],torrents:["1"],summary:"1 torrent"})',ctx);
+  assert.equal(element("folder-path").textContent,"Films / Series");
+  assert.ok(requests.some(url=>url.endsWith(encodeURIComponent(films+"/Series"))));
+});
+test("no named storage leaves only the PC download available and never opens default root", async () => {
+  const {ctx,element,requests}=pickerContext([legacy]);
+  await vm.runInContext('openFolder({items:[],torrents:["1"],summary:"1 torrent"})',ctx);
+  assert.equal(element("picker-locations").innerHTML,"");
+  assert.ok(element("folder-list").innerHTML.includes("Aucun stockage disponible"));
+  assert.equal(element("folder-choose").disabled,true);
+  assert.equal(element("folder-pc").disabled,false);
+  assert.equal(element("folder-create-form").classList.contains("hidden"),true);
+  assert.ok(!requests.some(url=>url.startsWith("/api/storage?")));
+});
+test("PC button is a green primary button", () => {
+  const template=fs.readFileSync(path.join(__dirname,"../backend/app/templates/index.html"),"utf8");
+  const css=fs.readFileSync(path.join(__dirname,"../backend/app/static/style.css"),"utf8");
+  assert.match(template,/id="folder-pc" class="success"/);
+  assert.match(css,/button\.success\s*\{\s*background:#15803d/);
+});

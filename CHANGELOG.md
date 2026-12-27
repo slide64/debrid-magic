@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.4
+
+- Seuls les stockages nommés sont proposés dans le sélecteur, l’explorateur et les favoris ; aucun retour au stockage historique.
+- Bouton Télécharger sur ce PC vert, de même style que Télécharger ici.
+- Choix /media/Download par défaut lors de l’ajout d’un stockage.
+
 ## 0.5.3
 
 - Deux sources locales seulement : /DATA et /media/Download, configurables dans .env.
