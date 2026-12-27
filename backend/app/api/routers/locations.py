@@ -27,12 +27,6 @@ class NewLocation(Label):
     kind: str = "local"
     source: str = "default"
     path: str = ""
-    server: str = ""
-    share: str = ""
-    username: str = ""
-    password: str = ""
-    domain: str = ""
-    version: str = "default"
 
 
 def label_value(label):
@@ -48,7 +42,7 @@ def fail(exc):
 
 @router.get("")
 def locations():
-    return {"ok": True, "locations": list_locations(), "sources": source_options(), "mount_enabled": bool(settings.mount_rpc_url and settings.mount_rpc_secret)}
+    return {"ok": True, "locations": [row for row in list_locations() if row["kind"] == "local"], "sources": source_options()}
 
 
 @router.get("/source/{source}")
@@ -66,34 +60,14 @@ async def create(request: NewLocation):
         new_id = uuid.uuid4().hex
         try:
             label = label_value(request.label)
-            if request.kind == "local":
-                if getattr(settings, "storage_download_root", "") and request.source not in {s["id"] for s in source_options()}:
-                    raise AppError("Choisis l'une des deux sources locales autorisées.")
-                await asyncio.to_thread(local_path, request.source, request.path, selecting=True)
-            elif request.kind in {"smb", "nfs"}:
-                if not settings.mount_rpc_url or not settings.mount_rpc_secret:
-                    raise AppError("Le service SMB/NFS n'est pas activé.")
-                if not request.server.strip() or not request.share.strip():
-                    raise AppError("Serveur et partage / export obligatoires.")
-            else:
-                raise AppError("Type de stockage inconnu.")
+            if request.kind != "local":
+                raise AppError("Seuls les stockages locaux sont pris en charge.")
+            if getattr(settings, "storage_download_root", "") and request.source not in {s["id"] for s in source_options()}:
+                raise AppError("Choisis l'une des deux sources locales autorisées.")
+            await asyncio.to_thread(local_path, request.source, request.path, selecting=True)
             with connect() as db:
                 db.execute("INSERT INTO storage_locations VALUES (?,?,?,?,?,?,?)", (
-                    new_id, label, request.kind,
-                    request.source if request.kind == "local" else "",
-                    request.path if request.kind == "local" else "",
-                    request.server if request.kind != "local" else "",
-                    request.share if request.kind != "local" else ""))
-            if request.kind != "local":
-                # Keep the registry entry even if the request times out: a mount
-                # could have succeeded after the client disconnects.
-                try:
-                    await mount_request("POST", "/mounts/" + new_id, request.model_dump(include={"kind", "server", "share", "username", "password", "domain", "version"}))
-                    root = Path(settings.storage_mount_root) / new_id
-                    if not mount_present(root, request.kind):
-                        raise AppError("Montage non propagé vers Debrid Magic. Vérifie rshared/rslave sur l'hôte.")
-                except AppError as exc:
-                    return {"ok": True, "id": new_id, "warning": str(exc)}
+                    new_id, label, "local", request.source, request.path, "", ""))
             return {"ok": True, "id": new_id}
         except Exception as exc:
             return fail(exc)
@@ -118,8 +92,7 @@ async def reconnect(id: str):
             if row["kind"] == "local":
                 await asyncio.to_thread(location_root, row)
             else:
-                await mount_request("POST", "/mounts/" + id + "/connect")
-                location_root(row)
+                raise AppError("Le montage réseau depuis Debrid Magic a été retiré.")
             return {"ok": True}
         except Exception as exc:
             return fail(exc)

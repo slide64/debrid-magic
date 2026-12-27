@@ -7,13 +7,13 @@ from pathlib import Path
 
 from fastapi import APIRouter, Form, Query
 from fastapi.responses import JSONResponse, FileResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.db.database import connect
 from app.services.storage import storage
 from app.providers.aria2 import aria2
 from app.services.downloads import list_queue
-from app.services.locations import get_location, location_root
+from app.services.locations import get_location, location_root, location_lock
 
 router = APIRouter(prefix="/api/storage", tags=["storage"])
 
@@ -62,9 +62,12 @@ def create_directory(
 
 
 @router.patch("/entries")
-def rename_entry(request: RenameRequest) -> JSONResponse:
+async def rename_entry(request: RenameRequest) -> JSONResponse:
     try:
-        path = storage.rename(request.path, request.new_name)
+        async with location_lock:
+            targets = await asyncio.to_thread(deletion_targets, [request.path])
+            await guard_deletion(targets)
+            path = await asyncio.to_thread(storage.rename, request.path, request.new_name)
         return JSONResponse({"ok": True, "path": path})
     except Exception as exc:
         return JSONResponse(
@@ -73,41 +76,80 @@ def rename_entry(request: RenameRequest) -> JSONResponse:
         )
 
 
+class DeleteBatchRequest(BaseModel):
+    paths: list[str] = Field(min_length=1, max_length=1000)
+    recursive: bool = False
+
+
+def deletion_targets(paths: list[str]) -> list[tuple[str, Path]]:
+    # Resolve and validate every selected path before deleting any file.
+    unique = {}
+    for path in paths:
+        target = storage.entry_path(path)
+        if target == storage.root:
+            raise ValueError("La racine ne peut pas être supprimée.")
+        if not target.exists() and not target.is_symlink():
+            raise ValueError(f"Élément introuvable : {target.name}")
+        unique.setdefault(target, path)
+    result = []
+    selected = set()
+    for target, path in sorted(unique.items(), key=lambda item: len(item[0].parts)):
+        if not any(parent in selected for parent in target.parents):
+            result.append((path, target))
+            selected.add(target)
+    return result
+
+
+async def guard_deletion(targets: list[tuple[str, Path]]) -> None:
+    selected = {target for _, target in targets}
+    for job in await asyncio.to_thread(list_queue):
+        if job["state"] not in {"pending", "processing"}:
+            continue
+        relative = "/".join(part for part in (job["destination"], job["relative_dir"]) if part)
+        destination = await asyncio.to_thread(storage.resolve, relative)
+        if (destination in selected or any(parent in selected for parent in destination.parents)
+                or (job["kind"] == "file" and job["filename"] and destination / job["filename"] in selected)):
+            raise ValueError("Des téléchargements sont en préparation dans cet emplacement.")
+    # Check aria2 once for the whole selection and fail closed if unavailable.
+    for item in await aria2.downloads():
+        if item.get("status") not in {"active", "waiting", "paused"}:
+            continue
+        for file in item.get("files", []):
+            if not file.get("path"):
+                continue
+            active = Path(file["path"])
+            if active in selected or any(parent in selected for parent in active.parents):
+                raise ValueError("Un téléchargement utilise un élément sélectionné. Arrête-le avant de le supprimer.")
+
+
 @router.delete("/entries")
-async def delete_entry(
-    path: str = Query(...),
-    recursive: bool = Query(False),
-) -> JSONResponse:
+async def delete_entry(path: str = Query(...), recursive: bool = Query(False)) -> JSONResponse:
     try:
-        target = await asyncio.to_thread(storage.entry_path, path)
-        # Prevent deletion of a file/directory used by a known active, waiting or
-        # paused aria2 download. Refuse if aria2 cannot be inspected.
-        # Also guard the destination of preparation jobs not yet handed to aria2.
-        for job in await asyncio.to_thread(list_queue):
-            if job["state"] not in {"pending", "processing"}:
-                continue
-            relative = "/".join(part for part in (job["destination"], job["relative_dir"]) if part)
-            destination = await asyncio.to_thread(storage.resolve, relative)
-            if (target == destination or target in destination.parents
-                    or (job["kind"] == "file" and job["filename"] and target == destination / job["filename"])):
-                raise ValueError("Des téléchargements sont en préparation dans cet emplacement.")
-        downloads = await aria2.downloads()
-        for item in downloads:
-            if item.get("status") not in {"active", "waiting", "paused"}:
-                continue
-            for file in item.get("files", []):
-                if not file.get("path"):
-                    continue
-                active = Path(file["path"])
-                if active == target or target in active.parents:
-                    raise ValueError("Un téléchargement utilise cet élément. Arrête-le avant de le supprimer.")
-        await asyncio.to_thread(storage.delete, path, recursive)
+        async with location_lock:
+            targets = await asyncio.to_thread(deletion_targets, [path])
+            await guard_deletion(targets)
+            await asyncio.to_thread(storage.delete, path, recursive)
         return JSONResponse({"ok": True})
     except Exception as exc:
-        return JSONResponse(
-            {"ok": False, "error": str(exc)},
-            status_code=400,
-        )
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+
+
+@router.post("/delete-batch")
+async def delete_batch(request: DeleteBatchRequest) -> JSONResponse:
+    try:
+        async with location_lock:
+            targets = await asyncio.to_thread(deletion_targets, request.paths)
+            await guard_deletion(targets)
+            deleted, failed = [], []
+            for path, _ in targets:
+                try:
+                    await asyncio.to_thread(storage.delete, path, request.recursive)
+                    deleted.append(path)
+                except Exception as exc:
+                    failed.append({"path": path, "error": str(exc)})
+        return JSONResponse({"ok": True, "deleted": deleted, "failed": failed})
+    except Exception as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
 
 
 @router.get("/favorites")

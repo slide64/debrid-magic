@@ -142,6 +142,29 @@ class NewFeatures(unittest.IsolatedAsyncioTestCase):
         response = await self.client.get("/api/storage/recent",params={"named_only":"true"})
         self.assertEqual(response.json()["recent"],[virtual])
 
+    def test_nested_mount_protected_before_recursive_delete(self):
+        target = self.root / "folder"
+        target.mkdir()
+        (target / "volume").mkdir()
+        mountinfo = f"31 20 0:40 / {target / 'volume'} rw - nfs server:/share rw"
+        with patch.object(Path,"read_text",return_value=mountinfo):
+            with self.assertRaisesRegex(AppError,"point de montage"):
+                storage_module.storage.delete("folder",True)
+        self.assertTrue(target.exists())
+
+    async def test_network_creation_removed_without_deleting_old_config(self):
+        id = "b" * 32
+        with database.connect() as db:
+            db.execute("INSERT INTO storage_locations(id,label,kind) VALUES (?,?,'nfs')",(id,"Ancien NAS"))
+        with patch.object(locations, "mount_request", AsyncMock()) as mount:
+            for kind in ("nfs","smb"):
+                response = await self.client.post("/api/locations",json={"label":"NAS","kind":kind})
+                self.assertEqual(response.status_code,400)
+            mount.assert_not_awaited()
+        response = await self.client.get("/api/locations")
+        self.assertTrue(all(loc["kind"] == "local" for loc in response.json()["locations"]))
+        self.assertEqual(registry.get_location(id)["label"],"Ancien NAS")
+
     async def test_reject_outside_local_root(self):
         response = await self.client.post("/api/locations",json={"label":"escape","source":"extra","path":"../"})
         self.assertEqual(response.status_code,400)

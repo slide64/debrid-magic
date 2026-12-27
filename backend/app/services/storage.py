@@ -152,6 +152,8 @@ class StorageService:
 
         if source.parent == self.root and re.fullmatch(r"@[0-9a-f]{32}", clean_name):
             raise AppError("Nom réservé aux stockages.")
+        if not source.is_symlink() and source.is_dir():
+            self.guard_mounts(source)
         destination = source.parent / clean_name
         if self.is_zima(relative) and not zima_safe(destination):
             raise AppError("Dossier système protégé.")
@@ -166,6 +168,20 @@ class StorageService:
 
         return self.child("/".join(PurePosixPath(relative).parts[:-1]), clean_name)
 
+    @staticmethod
+    def guard_mounts(target: Path) -> None:
+        try:
+            lines = Path("/proc/self/mountinfo").read_text().splitlines()
+        except OSError as exc:
+            raise AppError("Impossible de vérifier les points de montage.") from exc
+        for line in lines:
+            fields = line.split(" - ", 1)[0].split()
+            if len(fields) < 5:
+                continue
+            mountpoint = Path(re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), fields[4]))
+            if mountpoint == target or target in mountpoint.parents:
+                raise AppError("Ce dossier est un point de montage ou contient un volume monté. Suppression refusée.")
+
     def delete(self, relative: str, recursive: bool = False) -> None:
         target = self.entry_path(relative)
 
@@ -178,6 +194,7 @@ class StorageService:
             if target.is_symlink():
                 target.unlink()
             elif target.is_dir():
+                self.guard_mounts(target)
                 if recursive:
                     if self.is_zima(relative):
                         for directory, dirs, files in os.walk(target, followlinks=False):

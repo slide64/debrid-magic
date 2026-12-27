@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.5
+
+- Explorateur : arborescence déroulante chargée à la demande, cases à cocher, renommage et suppression groupée avec confirmation.
+- Retrait des favoris, du choix de destination et du téléchargement de l’explorateur.
+- Thème clair par défaut, thème sombre facultatif.
+- Stockages locaux uniquement ; retrait du service de montage réseau SMB/NFS des Compose.
+
 ## 0.5.4
 
 - Seuls les stockages nommés sont proposés dans le sélecteur, l’explorateur et les favoris ; aucun retour au stockage historique.

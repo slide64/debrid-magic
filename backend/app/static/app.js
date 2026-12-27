@@ -5,8 +5,8 @@ const app = $("app");
 const state = {
   route: "", scope: null, pollTimer: null, pollPromise: null,
   destination: localStorage.getItem("bebrid-destination") || "",
-  locations: [], locationSources: [], mountEnabled: false, browserFiles: [], browserRun: 0,
-  folder: "", explorerEntry: null, favorites: [], favoriteLoaded: false,
+  locations: [], locationSources: [], browserFiles: [], browserRun: 0,
+  folder: "", explorerNodes: new Map(), explorerRoots: [], explorerSelection: new Set(), explorerBusy: false,
   explorerRequest: null, pickerRequest: null, pickerPath: "", pickerValid: false,
   pendingBatch: null, submitting: false, confirmResolve: null,
   torrents: new Map(), torrentAt: 0, torrentFilter: "",
@@ -345,7 +345,7 @@ function clearSelection(kind = state.route) {
 }
 
 function namedLocations(locations = state.locations) {
-  return locations.filter(loc => loc.id !== "default" && loc.virtual_path);
+  return locations.filter(loc => loc.id !== "default" && loc.kind === "local" && loc.virtual_path);
 }
 function pathLocation(path) {
   const part = String(path || "").split("/")[0];
@@ -366,7 +366,7 @@ function visiblePath(path) {
 }
 async function loadLocations(options = {}) {
   const data = await api("/api/locations", options);
-  state.locations = namedLocations(data.locations || []); state.locationSources = data.sources || []; state.mountEnabled = data.mount_enabled;
+  state.locations = namedLocations(data.locations || []); state.locationSources = data.sources || [];
   return data;
 }
 function locationChips(path, attr) {
@@ -614,28 +614,129 @@ function entryIcon(entry) {
   if (["mp3","flac","wav","m4a"].includes(e)) return "🎵";
   return "▤";
 }
-async function loadFavorites(force = false) {
-  if (state.favoriteLoaded && !force) return;
-  try { const data = await api("/api/storage/favorites"); state.favorites = data.favorites || []; state.favoriteLoaded = true; }
-  catch { state.favorites = []; }
+// A checked folder means the whole subtree. An unchecked child of a checked
+// folder materializes the sibling selections, rather than deleting the folder.
+function explorerCover(path) {
+  let current = path;
+  while (current) {
+    if (state.explorerSelection.has(current)) return current;
+    const parent = current.lastIndexOf("/");
+    if (parent < 0) break;
+    current = current.slice(0, parent);
+  }
+  return null;
 }
-function favoritesHtml() {
-  const favorites = state.favorites.filter(favorite => isNamedDestination(favorite.path));
-  return favorites.length ? `<section class="favorite-bar"><span>Favoris</span>${favorites.map(favorite => `<button class="favorite-chip" data-storage-path="${esc(favorite.path)}" title="/${esc(favorite.path)}">★ ${esc(favorite.label)}</button>`).join("")}</section>` : "";
+function explorerSelected(path) { return explorerCover(path) !== null; }
+function setExplorerSelection(path, checked) {
+  if (!state.explorerNodes.has(path)) return;
+  const cover = explorerCover(path);
+  if (checked) {
+    if (cover) return;
+    for (const selected of state.explorerSelection) {
+      if (selected.startsWith(path + "/")) state.explorerSelection.delete(selected);
+    }
+    state.explorerSelection.add(path);
+    return;
+  }
+  if (cover && cover !== path) {
+    const siblings = [];
+    let current = cover;
+    while (current !== path) {
+      const children = state.explorerNodes.get(current)?.children || [];
+      const next = children.find(entry => path === entry.path || path.startsWith(entry.path + "/"));
+      if (!next) return; // Cannot safely split an unloaded parent.
+      siblings.push(...children.filter(entry => entry.path !== next.path).map(entry => entry.path));
+      current = next.path;
+    }
+    state.explorerSelection.delete(cover);
+    siblings.forEach(sibling => state.explorerSelection.add(sibling));
+  }
+  for (const selected of state.explorerSelection) {
+    if (selected === path || selected.startsWith(path + "/")) state.explorerSelection.delete(selected);
+  }
 }
-function selectStorageRow(row) {
-  app.querySelectorAll(".explorer-row.selected").forEach(el => el.classList.remove("selected"));
-  state.explorerEntry = row ? JSON.parse(row.dataset.entry) : null;
-  if (row) row.classList.add("selected");
-  if ($("explorer-file-pc")) $("explorer-file-pc").disabled = state.explorerEntry?.type !== "file";
-  if ($("explorer-delete")) $("explorer-delete").disabled = !state.explorerEntry;
-  if ($("explorer-rename")) $("explorer-rename").disabled = !state.explorerEntry;
+function registerExplorerEntries(entries) {
+  for (const entry of entries) state.explorerNodes.set(entry.path, {entry, children:null, open:false, loading:false});
+  return entries;
+}
+function explorerRows(entries) {
+  return entries.map(entry => {
+    const path = esc(entry.path), isDir = entry.type === "directory", label = esc(entry.name);
+    return `<article class="explorer-node" data-explorer-node="${path}">
+      <div class="explorer-row" data-explorer-row="${path}">
+        <div class="entry-name">
+          ${checkBox("Sélectionner " + entry.name, `data-explorer-check="${path}"`)}
+          ${isDir ? `<button class="expand-toggle" data-explorer-expand="${path}" aria-expanded="false" aria-label="Déplier ${label}">›</button>` : '<span class="explorer-indent"></span>'}
+          <span class="entry-icon">${entryIcon(entry)}</span>
+          ${isDir ? `<button class="explorer-name" data-explorer-open="${path}" title="Ouvrir ${label}">${label}</button>` : `<strong title="${label}">${label}</strong>`}
+        </div><span class="entry-size">${isDir ? "—" : fmt(entry.size)}</span><span class="entry-modified">${dateTime(entry.modified)}</span>
+      </div>
+      ${isDir ? '<div class="explorer-children hidden" data-explorer-children></div>' : ""}
+    </article>`;
+  }).join("") || '<div class="empty explorer-empty">Ce dossier est vide.</div>';
+}
+function syncExplorerChecks() {
+  const partial = new Set();
+  for (const path of state.explorerSelection) {
+    let current = path;
+    while (current.includes("/")) {
+      current = current.slice(0, current.lastIndexOf("/"));
+      partial.add(current);
+    }
+  }
+  app.querySelectorAll("[data-explorer-check]").forEach(box => {
+    const path = box.dataset.explorerCheck;
+    box.checked = explorerSelected(path);
+    box.indeterminate = !box.checked && partial.has(path);
+    box.disabled = state.explorerBusy;
+    box.closest(".explorer-row")?.classList.toggle("selected", box.checked || box.indeterminate);
+  });
+  const count = state.explorerSelection.size;
+  if ($("explorer-count")) $("explorer-count").textContent = count ? plural(count, "élément sélectionné", "éléments sélectionnés") : "0 sélection";
+  if ($("explorer-delete")) $("explorer-delete").disabled = !count || state.explorerBusy;
+  if ($("explorer-rename")) $("explorer-rename").disabled = count !== 1 || state.explorerBusy;
+  if ($("explorer-clear")) $("explorer-clear").disabled = !count || state.explorerBusy;
+  if ($("explorer-all")) {
+    const all = $("explorer-all");
+    all.checked = state.explorerRoots.length > 0 && state.explorerRoots.every(entry => explorerSelected(entry.path));
+    all.indeterminate = !all.checked && count > 0;
+    all.disabled = !state.explorerRoots.length || state.explorerBusy;
+  }
+}
+async function toggleExplorerDirectory(path, retry = false) {
+  const node = state.explorerNodes.get(path);
+  const scope = state.scope, controller = state.explorerRequest;
+  if (!node || node.entry.type !== "directory" || !alive(scope) || state.explorerBusy) return;
+  const wrapper = app.querySelector('[data-explorer-node="' + CSS.escape(path) + '"]');
+  const panel = wrapper?.querySelector(":scope > [data-explorer-children]");
+  const button = wrapper?.querySelector(":scope > .explorer-row [data-explorer-expand]");
+  if (!panel || !button) return;
+  node.open = retry || !node.open;
+  panel.classList.toggle("hidden", !node.open);
+  button.setAttribute("aria-expanded", String(node.open));
+  button.setAttribute("aria-label", (node.open ? "Replier " : "Déplier ") + node.entry.name);
+  button.textContent = node.open ? "⌄" : "›";
+  if (!node.open || node.children !== null || node.loading) return;
+  node.loading = true;
+  panel.innerHTML = '<div class="inline-loading">Chargement…</div>';
+  try {
+    const data = await api(`/api/storage?path=${encodeURIComponent(path)}`, {signal: controller.signal});
+    if (!alive(scope) || state.explorerRequest !== controller || state.explorerNodes.get(path) !== node) return;
+    if (data.path !== path) throw new Error("Dossier inaccessible.");
+    node.children = registerExplorerEntries(data.entries || []);
+    panel.innerHTML = explorerRows(node.children);
+    syncExplorerChecks();
+  } catch (error) {
+    if (!alive(scope) || state.explorerRequest !== controller || abortError(error)) return;
+    panel.innerHTML = `<div class="empty error">${esc(error.message)} <button class="secondary" data-explorer-retry="${esc(path)}">Réessayer</button></div>`;
+  } finally { node.loading = false; }
 }
 async function storageView(path = "", scope = state.scope) {
   if (!alive(scope) || state.route !== "storage") return;
-  setHeader("Explorateur", "Double-clique un dossier ou sélectionne un élément.");
+  setHeader("Explorateur", "Créer, renommer et supprimer des fichiers et dossiers.");
   state.explorerRequest?.abort(); const controller = new AbortController(); state.explorerRequest = controller;
-  selectStorageRow(null); loading();
+  state.explorerNodes = new Map(); state.explorerRoots = []; state.explorerSelection = new Set(); state.explorerBusy = false;
+  loading();
   try {
     await loadLocations({signal: controller.signal});
     if (!alive(scope) || state.explorerRequest !== controller) return;
@@ -646,48 +747,30 @@ async function storageView(path = "", scope = state.scope) {
       return;
     }
     app.innerHTML = `<div class="location-chips">${locationChips(path, "data-storage-path")}</div><div class="loading">Chargement…</div>`;
-    const [data] = await Promise.all([
-      api(`/api/storage?path=${encodeURIComponent(path)}`, {signal: controller.signal}), loadFavorites()
-    ]);
+    const data = await api(`/api/storage?path=${encodeURIComponent(path)}`, {signal: controller.signal});
     if (!alive(scope) || state.explorerRequest !== controller) return;
     if (!isNamedDestination(data.path)) throw new Error("Destination non autorisée.");
     state.folder = data.path;
-    app.innerHTML = `<div class="location-chips">${locationChips(data.path, "data-storage-path")}</div>` + favoritesHtml() + `<div class="toolbar explorer-toolbar">
+    state.explorerRoots = registerExplorerEntries(data.entries || []);
+    app.innerHTML = `<div class="location-chips">${locationChips(data.path, "data-storage-path")}</div>
+    <div class="toolbar explorer-toolbar">
       <button class="secondary" data-storage-path="${esc(parentPath(data.path))}" ${parentPath(data.path) === data.path ? "disabled" : ""}>↑ Parent</button>
       <div class="breadcrumbs">${breadcrumbs(data.path, "data-storage-path")}</div>
-      <button class="secondary" id="explorer-destination">Utiliser comme destination</button>
-      <button class="secondary" id="explorer-favorite" ${data.path ? "" : "disabled"}>${state.favorites.some(f => f.path === data.path) ? "★ Retirer des favoris" : "☆ Ajouter aux favoris"}</button>
     </div>
-    <div class="toolbar explorer-actions"><button class="success" id="explorer-file-pc" disabled>⇩ Télécharger sur ce PC</button><button class="secondary" id="explorer-rename" disabled>Renommer</button><button class="danger" id="explorer-delete" disabled>Supprimer</button></div>
+    <form id="explorer-create" class="create-folder panel"><input id="explorer-name" placeholder="Nom du nouveau dossier" aria-label="Nom du nouveau dossier" required><button>＋ Créer un dossier</button></form>
+    <div class="toolbar selection-toolbar explorer-actions">
+      <button class="danger" id="explorer-delete" disabled>Supprimer</button>
+      <button class="secondary" id="explorer-rename" disabled>Renommer</button>
+      <label class="check-label">${checkBox("Tout sélectionner", 'id="explorer-all"')} Tout cocher</label>
+      <span class="selection-count" id="explorer-count">0 sélection</span>
+      <button class="secondary" id="explorer-clear" disabled>Effacer</button>
+    </div>
     <section class="explorer-table"><div class="explorer-head"><span>Nom</span><span>Taille</span><span>Modifié</span></div>
-      <div id="explorer-entries">${(data.entries || []).map(entry => `<article class="explorer-row" tabindex="0" data-entry='${esc(JSON.stringify(entry))}'>
-      <div class="entry-name"><span class="entry-icon">${entryIcon(entry)}</span><strong title="${esc(entry.name)}">${esc(entry.name)}</strong></div><span>${entry.type === "directory" ? "—" : fmt(entry.size)}</span><span>${dateTime(entry.modified)}</span></article>`).join("") || '<div class="empty">Ce dossier est vide.</div>'}</div>
-    </section><form id="explorer-create" class="create-folder panel"><input id="explorer-name" placeholder="Nouveau dossier" required><button>Créer ici</button></form>`;
+      <div id="explorer-entries">${explorerRows(state.explorerRoots)}</div>
+    </section>`;
+    syncExplorerChecks();
   } catch (error) { if (alive(scope) && state.explorerRequest === controller && !abortError(error)) app.innerHTML = `<div class="location-chips">${locationChips(path, "data-storage-path")}</div><div class="empty error">${esc(error.message)}</div>`; }
 }
-function useDestination(path) {
-  if (!isNamedDestination(path)) return;
-  state.destination = path; localStorage.setItem("bebrid-destination", path); toast("Destination : " + visiblePath(path));
-}
-async function favoritePath(path, remove = false) {
-  const scope = state.scope;
-  try {
-    if (remove) await api(`/api/storage/favorites?path=${encodeURIComponent(path)}`, {method:"DELETE"});
-    else { const body = new FormData(); body.append("path", path); await api("/api/storage/favorites", {method:"POST", body}); }
-    await loadFavorites(true);
-    if (alive(scope)) storageView(state.folder, scope);
-    toast(remove ? "Favori retiré" : "Favori ajouté");
-  } catch (error) { toast(error.message, true); }
-}
-function openEntryMenu(x, y) {
-  const menu = $("entry-menu"), entry = state.explorerEntry;
-  if (!entry) return;
-  for (const id of ["menu-open","menu-destination","menu-favorite"]) $(id).classList.toggle("hidden", entry.type !== "directory");
-  menu.style.left = `${Math.max(4, Math.min(x, window.innerWidth - 230))}px`;
-  menu.style.top = `${Math.max(4, Math.min(y, window.innerHeight - 260))}px`;
-  menu.classList.remove("hidden");
-}
-function closeEntryMenu() { $("entry-menu").classList.add("hidden"); }
 function askConfirm(title, message) {
   $("confirm-title").textContent = title; $("confirm-message").textContent = message;
   $("confirm-modal").classList.remove("hidden"); $("confirm-modal").setAttribute("aria-hidden", "false");
@@ -698,81 +781,67 @@ function closeConfirm(result) {
   if (state.confirmResolve) { state.confirmResolve(result); state.confirmResolve = null; }
 }
 async function renameSelectedEntry() {
-  const entry = state.explorerEntry, scope = state.scope;
-  if (!entry) return;
-  const name = window.prompt("Nouveau nom :", entry.name);
-  if (!name || name === entry.name) return;
+  if (state.explorerBusy || state.explorerSelection.size !== 1) return;
+  const [path] = state.explorerSelection, scope = state.scope, controller = state.explorerRequest;
+  const oldName = state.explorerNodes.get(path)?.entry.name || path.split("/").pop();
+  const name = window.prompt("Nouveau nom :", oldName);
+  if (!name || name === oldName) return;
+  state.explorerBusy = true; syncExplorerChecks();
   try {
-    await api("/api/storage/entries", {method:"PATCH", headers:{"Content-Type":"application/json"}, body:JSON.stringify({path:entry.path, new_name:name})});
-    toast("Élément renommé"); if (alive(scope)) storageView(state.folder, scope);
+    await api("/api/storage/entries", {method:"PATCH", headers:{"Content-Type":"application/json"}, body:JSON.stringify({path, new_name:name})});
+    toast("Élément renommé"); if (alive(scope) && state.explorerRequest === controller) await storageView(state.folder, scope);
   } catch (error) { toast(error.message, true); }
+  finally { if (alive(scope) && state.explorerRequest === controller) { state.explorerBusy = false; syncExplorerChecks(); } }
 }
-async function deleteSelectedEntry() {
-  const entry = state.explorerEntry, scope = state.scope;
-  if (!entry) return;
-  if (!(await askConfirm("Supprimer cet élément ?", `« ${entry.name} » sera supprimé définitivement.`))) return;
-  const url = `/api/storage/entries?path=${encodeURIComponent(entry.path)}`;
+async function deleteSelectedEntries() {
+  if (state.explorerBusy || !state.explorerSelection.size) return;
+  const scope = state.scope, controller = state.explorerRequest, paths = [...state.explorerSelection];
+  if (paths.length > 1000) { toast("Sélectionne au maximum 1000 éléments à la fois.", true); return; }
+  const names = paths.slice(0,5).map(path => visiblePath(path)).join("\n");
+  const extra = paths.length > 5 ? `\n… et ${paths.length - 5} autres` : "";
+  if (!(await askConfirm(`Supprimer ${plural(paths.length, "élément")} ?`, names + extra + "\n\nLes dossiers sélectionnés et tout leur contenu seront supprimés définitivement."))) return;
+  if (!alive(scope) || state.explorerRequest !== controller) return;
+  state.explorerBusy = true; syncExplorerChecks();
   try {
-    await api(url, {method:"DELETE"});
-  } catch (error) {
-    if (entry.type !== "directory" || !error.message.includes("pas vide")) { toast(error.message, true); return; }
-    if (!(await askConfirm("Dossier non vide", `Supprimer « ${entry.name} » et tout son contenu définitivement ?`))) return;
-    try { await api(url + "&recursive=true", {method:"DELETE"}); }
-    catch (secondError) { toast(secondError.message, true); return; }
-  }
-  toast("Élément supprimé"); if (alive(scope)) storageView(state.folder, scope);
+    const data = await jsonPost("/api/storage/delete-batch", {paths, recursive:true});
+    const deleted = data.deleted || [], failed = data.failed || [];
+    if (failed.length) toast(`${deleted.length} supprimé(s), ${failed.length} refusé(s) : ${failed.map(f=>f.error).slice(0,2).join(" · ")}`, true);
+    else toast(`${plural(deleted.length, "élément supprimé", "éléments supprimés")}`);
+    if (deleted.length && alive(scope) && state.explorerRequest === controller) await storageView(state.folder, scope);
+  } catch (error) { toast(error.message, true); }
+  finally { if (alive(scope) && state.explorerRequest === controller) { state.explorerBusy = false; syncExplorerChecks(); } }
 }
 
 async function locations(scope) {
-  setHeader("Stockages", "Gère les destinations locales et les partages réseau.");
+  setHeader("Stockages", "Gère les dossiers locaux disponibles pour les téléchargements.");
   loading();
   try {
-    const data = await loadLocations({signal: scope.controller.signal});
+    await loadLocations({signal: scope.controller.signal});
     if (!alive(scope)) return;
     app.innerHTML = `<section class="location-list">${namedLocations().map(loc => `
       <article class="panel location-row">
-        <div><strong>${esc(loc.label)}</strong> <span class="location-status ${loc.available ? "online" : "offline"}">${loc.available ? (loc.kind === "local" ? "Disponible" : "Monté") : "Hors ligne"}</span>
-        <p>${loc.kind === "local" ? (esc(state.locationSources.find(s => s.id === loc.source)?.label || "Dossier local") + (loc.path ? " / " + esc(loc.path) : "")) : esc(loc.kind.toUpperCase() + " · " + loc.server + " / " + loc.share)}</p></div>
+        <div><strong>${esc(loc.label)}</strong> <span class="location-status ${loc.available ? "online" : "offline"}">${loc.available ? "Disponible" : "Hors ligne"}</span>
+        <p>${esc(state.locationSources.find(s => s.id === loc.source)?.label || "Dossier local")}${loc.path ? " / " + esc(loc.path) : ""}</p></div>
         <div class="actions"><button class="secondary" data-location-open="${esc(loc.id)}" ${loc.available ? "" : "disabled"}>Explorer</button>
         <button class="secondary" data-location-rename="${esc(loc.id)}">Renommer</button>
-        ${loc.kind !== "local" ? `<button class="secondary" data-location-connect="${esc(loc.id)}">Reconnecter</button>` : ""}
         <button class="danger" data-location-remove="${esc(loc.id)}">Retirer</button></div>
       </article>`).join("")}</section>
       <section class="panel location-panel"><h2>Ajouter un stockage</h2>
       <form id="location-form" class="location-form">
-      <label>Nom personnalisé<input name="label" required maxlength="100" placeholder="Ex. Films, NAS, SSD"></label>
-      <label>Type<select name="kind" id="location-kind"><option value="local">Dossier local</option><option value="smb" ${data.mount_enabled ? "" : "disabled"}>SMB / CIFS</option><option value="nfs" ${data.mount_enabled ? "" : "disabled"}>NFS</option></select></label>
-      <div id="location-local" class="location-fields">
+      <label>Nom personnalisé<input name="label" required maxlength="100" placeholder="Ex. Films, Animes, SSD"></label>
+      <div class="location-fields">
         <label>Source<select name="source" id="location-source">${state.locationSources.map(s => `<option value="${esc(s.id)}">${esc(s.label)}</option>`).join("")}</select></label>
         <label>Dossier relatif<input name="path" id="location-path" placeholder="Racine" autocomplete="off"></label>
         <div class="actions"><button type="button" class="secondary" id="location-parent">↑ Parent</button><button type="button" class="secondary" id="location-browse">Lister les dossiers</button></div>
         <div id="location-folders" class="location-chips"></div>
       </div>
-      <div id="location-remote" class="location-fields hidden">
-        <label>Serveur<input name="server" placeholder="192.168.1.40 ou nom DNS" autocomplete="off"></label>
-        <label id="location-share-label">Partage / export<input name="share" placeholder="Nom du partage ou /volume1/export"></label>
-        <label>Version<select name="version" id="location-version"></select></label>
-        <div id="location-smb" class="location-fields">
-          <label>Utilisateur<input name="username" autocomplete="off"></label><label>Mot de passe<input name="password" type="password" autocomplete="new-password"></label><label>Domaine (facultatif)<input name="domain"></label>
-        </div>
-      </div>
-      ${data.mount_enabled ? "" : '<p class="muted">SMB/NFS : utilise le Compose avec service de montage dédié.</p>'}
       <div class="actions"><button type="submit" id="location-add">Ajouter le stockage</button></div></form></section>`;
-    $("location-kind").onchange = locationFields;
     $("location-source").onchange = () => { $("location-path").value = ""; browseLocal(); };
     $("location-parent").onclick = () => { $("location-path").value = parentPath($("location-path").value); browseLocal(); };
     $("location-browse").onclick = browseLocal;
     if (state.locationSources.some(s => s.id === "zima_download")) $("location-source").value = "zima_download";
-    locationFields(); browseLocal();
+    browseLocal();
   } catch (error) { if (alive(scope) && !abortError(error)) errorView(error); }
-}
-function locationFields() {
-  const kind = $("location-kind").value;
-  $("location-local").classList.toggle("hidden", kind !== "local");
-  $("location-remote").classList.toggle("hidden", kind === "local");
-  $("location-smb").classList.toggle("hidden", kind !== "smb");
-  const field = $("location-version");
-  field.innerHTML = (kind === "smb" ? ["default","3.1.1","3.0","2.1"] : ["default","4.1","4","3"]).map(v => `<option value="${v}">${v === "default" ? "Automatique" : v}</option>`).join("");
 }
 async function browseLocal() {
   const scope = state.scope, source = $("location-source").value, path = $("location-path").value.trim();
@@ -785,12 +854,12 @@ async function browseLocal() {
 }
 async function addLocation(form) {
   const scope = state.scope, btn = $("location-add"), body = Object.fromEntries(new FormData(form));
-  btn.disabled = true; btn.textContent = body.kind === "local" ? "Ajout…" : "Montage en cours…";
+  btn.disabled = true; btn.textContent = "Ajout…";
   try { const data = await jsonPost("/api/locations", body); toast(data.warning || "Stockage ajouté", !!data.warning); if (alive(scope)) locations(scope); }
   catch (error) { toast(error.message, true); if (alive(scope)) { btn.disabled = false; btn.textContent = "Ajouter le stockage"; } }
 }
 async function locationAction(button) {
-  const scope = state.scope, id = button.dataset.locationOpen || button.dataset.locationRename || button.dataset.locationRemove || button.dataset.locationConnect;
+  const scope = state.scope, id = button.dataset.locationOpen || button.dataset.locationRename || button.dataset.locationRemove;
   const loc = state.locations.find(x => x.id === id);
   if (!loc) return;
   if (button.dataset.locationOpen) { state.folder = loc.virtual_path; return navigate("storage"); }
@@ -802,14 +871,10 @@ async function locationAction(button) {
       if (!(await askConfirm("Retirer ce stockage ?", "Le stockage sera retiré de Debrid Magic. Aucun fichier ne sera supprimé."))) return;
       button.disabled = true;
       await api("/api/locations/" + id, {method: "DELETE"});
-      state.favoriteLoaded = false;
       if (state.destination === loc.virtual_path || state.destination.startsWith(loc.virtual_path + "/")) {
         state.destination = ""; localStorage.setItem("bebrid-destination", "");
       }
       if (state.folder === loc.virtual_path || state.folder.startsWith(loc.virtual_path + "/")) state.folder = "";
-    } else {
-      button.disabled = true; button.textContent = "Connexion…";
-      await jsonPost("/api/locations/" + id + "/connect", {});
     }
     toast("Stockage mis à jour"); if (alive(scope)) locations(scope);
   } catch (error) { toast(error.message, true); if (alive(scope)) locations(scope); }
@@ -820,7 +885,6 @@ function navigate(route, force = false) {
   if (!Object.hasOwn(handlers, route)) route = "dashboard";
   state.scope?.controller.abort(); state.explorerRequest?.abort();
   clearTimeout(state.pollTimer); state.pollPromise = null;
-  closeEntryMenu();
   state.route = route; state.scope = {controller: new AbortController()};
   if (location.hash !== "#/" + route) history.replaceState(null, "", "#/" + route);
   document.querySelectorAll("[data-route]").forEach(btn => btn.classList.toggle("active", btn.dataset.route === route));
@@ -833,7 +897,7 @@ app.addEventListener("click", event => {
   if (button && !button.disabled) {
     if (button.dataset.go) return navigate(button.dataset.go);
     if (button.hasAttribute("data-local-folder")) { $("location-path").value = button.dataset.localFolder; return browseLocal(); }
-    if (button.dataset.locationOpen || button.dataset.locationRename || button.dataset.locationRemove || button.dataset.locationConnect) return locationAction(button);
+    if (button.dataset.locationOpen || button.dataset.locationRename || button.dataset.locationRemove) return locationAction(button);
     if (button.id === "batch-download") return openFolder(selectionBatch());
     if (button.id === "clear-selection") return clearSelection();
     if (button.dataset.expand) return toggleTorrent(button.dataset.expand);
@@ -841,19 +905,26 @@ app.addEventListener("click", event => {
     if (button.dataset.source) { state.linkSource = button.dataset.source; return applyLinkFilter(); }
     if (button.dataset.downloadAction || button.dataset.queueAction) return performDownloadAction(button);
     if (button.hasAttribute("data-storage-path")) return storageView(button.dataset.storagePath);
-    if (button.id === "explorer-destination") return useDestination(state.folder);
-    if (button.id === "explorer-favorite") return favoritePath(state.folder, state.favorites.some(f => f.path === state.folder));
-    if (button.id === "explorer-file-pc" && state.explorerEntry?.type === "file") {
-      const link = document.createElement("a"); link.href = "/api/storage/file?path=" + encodeURIComponent(state.explorerEntry.path); link.download = ""; link.click(); return;
-    }
+    if (button.hasAttribute("data-explorer-expand")) return toggleExplorerDirectory(button.dataset.explorerExpand);
+    if (button.hasAttribute("data-explorer-retry")) return toggleExplorerDirectory(button.dataset.explorerRetry, true);
+    if (button.hasAttribute("data-explorer-open")) return storageView(button.dataset.explorerOpen);
+    if (button.id === "explorer-clear") { state.explorerSelection.clear(); return syncExplorerChecks(); }
     if (button.id === "explorer-rename") return renameSelectedEntry();
-    if (button.id === "explorer-delete") return deleteSelectedEntry();
+    if (button.id === "explorer-delete") return deleteSelectedEntries();
   }
-  const row = event.target.closest(".explorer-row");
-  if (row) selectStorageRow(row);
 });
 app.addEventListener("change", event => {
   const box = event.target;
+  if (box.id === "explorer-all") {
+    if (state.explorerBusy) return;
+    state.explorerSelection.clear();
+    if (box.checked) state.explorerRoots.forEach(entry => state.explorerSelection.add(entry.path));
+    return syncExplorerChecks();
+  }
+  if (box.hasAttribute("data-explorer-check")) {
+    if (!state.explorerBusy) setExplorerSelection(box.dataset.explorerCheck, box.checked);
+    return syncExplorerChecks();
+  }
   if (box.id === "select-all") {
     if (state.route === "magnets") for (const rec of state.torrents.values()) { if (ready(rec) && torrentMatch(rec)) { setTorrent(rec, box.checked); syncTorrentChecks(rec); } }
     else { for (const link of state.links.filter(linkMatch)) box.checked ? state.linkSelection.add(link.link) : state.linkSelection.delete(link.link); syncLinkChecks(); }
@@ -874,27 +945,25 @@ app.addEventListener("input", event => {
   if (state.route === "magnets") { state.torrentFilter = event.target.value; applyTorrentFilter(); }
   else { state.linkFilter = event.target.value; applyLinkFilter(); }
 });
-app.addEventListener("dblclick", event => {
-  const row = event.target.closest(".explorer-row");
-  if (row) { const entry = JSON.parse(row.dataset.entry); if (entry.type === "directory") storageView(entry.path); }
-});
-app.addEventListener("contextmenu", event => {
-  const row = event.target.closest(".explorer-row");
-  if (row) { event.preventDefault(); selectStorageRow(row); openEntryMenu(event.clientX, event.clientY); }
-});
-app.addEventListener("keydown", event => {
-  const row = event.target.closest(".explorer-row");
-  if (!row) return;
-  if (event.key === "Enter") { selectStorageRow(row); const entry = state.explorerEntry; if (entry.type === "directory") storageView(entry.path); }
-  if (event.key === "Delete") { selectStorageRow(row); deleteSelectedEntry(); }
-});
 app.addEventListener("submit", async event => {
   if (event.target.id === "location-form") { event.preventDefault(); return addLocation(event.target); }
   if (event.target.id !== "explorer-create") return; event.preventDefault();
+  if (state.explorerBusy) return;
   const scope = state.scope, body = new FormData(); body.append("parent", state.folder); body.append("name", $("explorer-name").value);
   try { await api("/api/storage/directories", {method:"POST", body}); if (alive(scope)) storageView(state.folder, scope); toast("Dossier créé"); } catch (error) { toast(error.message, true); }
 });
 
+function applyTheme(theme) {
+  document.documentElement.dataset.theme = theme === "dark" ? "dark" : "light";
+  const dark = document.documentElement.dataset.theme === "dark";
+  $("theme-toggle").textContent = dark ? "☀ Thème clair" : "☾ Thème sombre";
+  $("theme-toggle").setAttribute("aria-pressed", String(dark));
+}
+applyTheme(localStorage.getItem("debrid-theme") || "light");
+$("theme-toggle").onclick = () => {
+  const theme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  localStorage.setItem("debrid-theme", theme); applyTheme(theme);
+};
 $("refresh-view").onclick = () => navigate(state.route, true);
 document.querySelectorAll("[data-route]").forEach(button => button.onclick = () => navigate(button.dataset.route));
 $("folder-modal").addEventListener("click", event => {
@@ -911,15 +980,9 @@ $("folder-choose").onclick = submitBatch;
 $("folder-pc").onclick = submitBrowser;
 $("browser-close").onclick = $("browser-backdrop").onclick = closeBrowser;
 $("browser-all").onclick = downloadBrowserAll;
-document.addEventListener("click", event => { if (!event.target.closest("#entry-menu")) closeEntryMenu(); });
 document.addEventListener("keydown", event => {
-  if (event.key === "Escape") { closeEntryMenu(); if (state.confirmResolve) closeConfirm(false); else if (!$("browser-modal").classList.contains("hidden")) closeBrowser(); else closeFolder(); }
+  if (event.key === "Escape") { if (state.confirmResolve) closeConfirm(false); else if (!$("browser-modal").classList.contains("hidden")) closeBrowser(); else closeFolder(); }
 });
-$("menu-open").onclick = () => { const entry = state.explorerEntry; closeEntryMenu(); if (entry?.type === "directory") storageView(entry.path); };
-$("menu-destination").onclick = () => { const entry = state.explorerEntry; closeEntryMenu(); if (entry?.type === "directory") useDestination(entry.path); };
-$("menu-favorite").onclick = () => { const entry = state.explorerEntry; closeEntryMenu(); if (entry?.type === "directory") favoritePath(entry.path); };
-$("menu-rename").onclick = () => { closeEntryMenu(); renameSelectedEntry(); };
-$("menu-delete").onclick = () => { closeEntryMenu(); deleteSelectedEntry(); };
 $("confirm-cancel").onclick = $("confirm-backdrop").onclick = () => closeConfirm(false);
 $("confirm-ok").onclick = () => closeConfirm(true);
 document.addEventListener("visibilitychange", () => { clearTimeout(state.pollTimer); if (!document.hidden && state.route === "downloads") pollDownloads(state.scope); });

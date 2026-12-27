@@ -127,3 +127,53 @@ test("PC button is a green primary button", () => {
   assert.match(template,/id="folder-pc" class="success"/);
   assert.match(css,/button\.success\s*\{\s*background:#15803d/);
 });
+
+test("explorer folder check propagates; clearing a file preserves its sibling but not parent deletion", () => {
+  const result = evaluate(`(() => {
+    const base="@"+ "c".repeat(32)+"/Album";
+    state.explorerNodes=new Map(); state.explorerSelection=new Set();
+    registerExplorerEntries([{path:base,name:"Album",type:"directory"}]);
+    state.explorerNodes.get(base).children=registerExplorerEntries([
+      {path:base+"/Clip",name:"Clip",type:"directory"},
+      {path:base+"/photo.jpg",name:"photo.jpg",type:"file"}
+    ]);
+    state.explorerNodes.get(base+"/Clip").children=registerExplorerEntries([
+      {path:base+"/Clip/a.mkv",name:"a.mkv",type:"file"},
+      {path:base+"/Clip/b.mkv",name:"b.mkv",type:"file"}
+    ]);
+    setExplorerSelection(base,true);
+    const inherited=explorerSelected(base+"/Clip/a.mkv");
+    setExplorerSelection(base+"/Clip/a.mkv",false);
+    const partial=[...state.explorerSelection].sort();
+    const unchecked=!explorerSelected(base+"/Clip/a.mkv");
+    setExplorerSelection(base,true);
+    return JSON.stringify({inherited,unchecked,partial,checked:[...state.explorerSelection],base});
+  })()`);
+  const data=JSON.parse(result);
+  assert.equal(data.inherited,true);
+  assert.equal(data.unchecked,true);
+  assert.deepEqual(data.partial,[data.base+"/Clip/b.mkv",data.base+"/photo.jpg"]);
+  assert.deepEqual(data.checked,[data.base]);
+});
+test("explorer renders independent checkboxes and only expandable directories", () => {
+  const html=evaluate(`explorerRows([{path:"@root/Folder",name:"<Folder>",type:"directory"},{path:"@root/f.txt",name:"f.txt",type:"file",size:5}])`);
+  assert.equal((html.match(/data-explorer-check=/g)||[]).length,2);
+  assert.equal((html.match(/data-explorer-expand=/g)||[]).length,1);
+  assert.ok(html.includes("&lt;Folder&gt;"));
+  assert.ok(!html.includes("<Folder>"));
+});
+test("local-only UI excludes historical network and default storages", () => {
+  const result=evaluate(`JSON.stringify(namedLocations([{id:"default",kind:"local",virtual_path:""},{id:"nfs",kind:"nfs",virtual_path:"@nfs"},{id:"smb",kind:"smb",virtual_path:"@smb"},{id:"films",kind:"local",virtual_path:"@films"}]).map(x=>x.id))`);
+  assert.deepEqual(JSON.parse(result),["films"]);
+});
+test("light is the default palette and removed explorer controls are absent", () => {
+  const template=fs.readFileSync(path.join(__dirname,"../backend/app/templates/index.html"),"utf8");
+  const css=fs.readFileSync(path.join(__dirname,"../backend/app/static/style.css"),"utf8");
+  assert.match(css,/:root\{color-scheme:light/);
+  assert.match(css,/:root\[data-theme="dark"\]\{color-scheme:dark/);
+  assert.match(template,/id="theme-toggle"/);
+  for (const obsolete of ["explorer-file-pc","explorer-favorite","explorer-destination","menu-favorite","location-remote","location-smb"]) {
+    assert.ok(!source.includes(obsolete),obsolete);
+    assert.ok(!template.includes(obsolete),obsolete);
+  }
+});

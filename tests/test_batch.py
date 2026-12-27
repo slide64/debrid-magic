@@ -115,6 +115,41 @@ class BatchTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(r.status_code, 200)
         self.assertFalse(folder.exists())
 
+    async def test_batch_delete_selected_folder_and_file_once(self):
+        folder = self.root / "destination" / "Album"
+        folder.mkdir(parents=True)
+        (folder / "song.txt").write_text("test")
+        other = self.root / "destination" / "other.txt"
+        other.write_text("test")
+        keep = self.root / "destination" / "keep.txt"
+        keep.write_text("test")
+        with patch.object(storage.aria2, "downloads", AsyncMock(return_value=[])) as downloads_list:
+            response = await self.api("POST","/api/storage/delete-batch",json={
+                "paths":["destination/Album/song.txt","destination/Album","destination/Album","destination/other.txt"],"recursive":True})
+        self.assertEqual(response.status_code,200)
+        self.assertCountEqual(response.json()["deleted"],["destination/Album","destination/other.txt"])
+        self.assertEqual(response.json()["failed"],[])
+        downloads_list.assert_awaited_once()
+        self.assertFalse(folder.exists())
+        self.assertFalse(other.exists())
+        self.assertTrue(keep.exists())
+
+    async def test_batch_delete_refuses_active_selection_and_keeps_all_files(self):
+        first = self.root / "destination" / "first.txt"
+        second = self.root / "destination" / "second.txt"
+        first.write_text("test"); second.write_text("active")
+        with patch.object(storage.aria2, "downloads", AsyncMock(return_value=[{"status":"active","files":[{"path":str(second)}]}])):
+            response = await self.api("POST","/api/storage/delete-batch",json={"paths":["destination/first.txt","destination/second.txt"],"recursive":True})
+            self.assertEqual(response.status_code,400)
+            rename = await self.api("PATCH","/api/storage/entries",json={"path":"destination/second.txt","new_name":"renamed.txt"})
+            self.assertEqual(rename.status_code,400)
+        self.assertTrue(first.exists())
+        self.assertTrue(second.exists())
+        with patch.object(storage.aria2, "downloads", AsyncMock(return_value=[])):
+            rename = await self.api("PATCH","/api/storage/entries",json={"path":"destination/first.txt","new_name":"renamed.txt"})
+            self.assertEqual(rename.status_code,200)
+        self.assertTrue((first.parent/"renamed.txt").exists())
+
     async def test_cannot_delete_active_file(self):
         path = self.root / "destination" / "active.dat"
         path.write_text("test")

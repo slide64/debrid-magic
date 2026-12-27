@@ -14,9 +14,6 @@ services:
       STORAGE_ROOT: /storage
       STORAGE_ZIMA_DATA_ROOT: /DATA
       STORAGE_DOWNLOAD_ROOT: /media/Download
-      STORAGE_MOUNT_ROOT: /storage-mounts
-      MOUNT_RPC_URL: http://mounts:8090
-      MOUNT_RPC_SECRET: ${ARIA2_RPC_SECRET:?Définis ARIA2_RPC_SECRET}
     ports:
       - "${WEB_PORT:-8079}:8000"
     volumes:
@@ -32,12 +29,8 @@ services:
         target: /media/Download
         bind:
           create_host_path: false
-      - ${MOUNT_HOST_PATH:?Définis MOUNT_HOST_PATH}:/storage-mounts:rslave
     depends_on:
-      aria2:
-        condition: service_started
-      mounts:
-        condition: service_healthy
+      - aria2
     restart: unless-stopped
     networks:
       - app-net
@@ -45,12 +38,6 @@ services:
   aria2:
     image: p3terx/aria2-pro:latest
     container_name: bebrid-aria2
-    depends_on:
-      mounts:
-        condition: service_healthy
-    cap_drop:
-      - DAC_OVERRIDE
-      - DAC_READ_SEARCH
     environment:
       TZ: ${TZ:-Europe/Paris}
       RPC_SECRET: ${ARIA2_RPC_SECRET}
@@ -72,30 +59,6 @@ services:
         target: /media/Download
         bind:
           create_host_path: false
-      - ${MOUNT_HOST_PATH:?Définis MOUNT_HOST_PATH}:/storage-mounts:rslave
-    restart: unless-stopped
-    networks:
-      - app-net
-
-  mounts:
-    build:
-      context: "https://github.com/slide64/debrid-magic.git#main:mount-service"
-    container_name: debrid-mounts
-    environment:
-      MOUNT_RPC_SECRET: ${ARIA2_RPC_SECRET:?Définis ARIA2_RPC_SECRET}
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/health', timeout=2).close()"]
-      interval: 10s
-      timeout: 3s
-      retries: 5
-    cap_add:
-      - SYS_ADMIN
-    security_opt:
-      - apparmor:unconfined
-      - no-new-privileges:true
-    volumes:
-      - ./mount-config:/config
-      - ${MOUNT_HOST_PATH:?Définis MOUNT_HOST_PATH}:/storage-mounts:rshared
     restart: unless-stopped
     networks:
       - app-net

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Debrid Magic</title>
-  <link rel="stylesheet" href="/static/style.css?v=0.5.4">
+  <link rel="stylesheet" href="/static/style.css?v=0.5.5">
 </head>
 <body>
 <div class="shell">
@@ -23,7 +23,7 @@
   <section class="workspace">
     <header class="topbar">
       <div><h1 id="view-title">Tableau de bord</h1><p id="view-subtitle">Vue d’ensemble du service.</p></div>
-      <button id="refresh-view" class="secondary">↻ Actualiser</button>
+      <div class="topbar-actions"><button id="theme-toggle" class="secondary" aria-pressed="false">☾ Thème sombre</button><button id="refresh-view" class="secondary">↻ Actualiser</button></div>
     </header>
     <main id="app"><div class="loading">Chargement…</div></main>
   </section>
@@ -61,14 +61,6 @@
   </section>
 </div>
 
-<div id="entry-menu" class="context-menu hidden">
-  <button id="menu-open">Ouvrir</button>
-  <button id="menu-destination">Utiliser comme destination</button>
-  <button id="menu-favorite">Ajouter aux favoris</button>
-  <button id="menu-rename">Renommer</button>
-  <button id="menu-delete" class="danger">Supprimer</button>
-</div>
-
 <div id="confirm-modal" class="modal hidden" aria-hidden="true">
   <div class="modal-backdrop" id="confirm-backdrop"></div>
   <section class="modal-card confirm-card" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
@@ -80,6 +72,6 @@
   </section>
 </div>
 <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
-<script src="/static/app.js?v=0.5.4" defer></script>
+<script src="/static/app.js?v=0.5.5" defer></script>
 </body>
 </html>

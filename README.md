@@ -1,6 +1,6 @@
 [![Developed with ChatGPT](https://img.shields.io/badge/Developed%20with-ChatGPT-10A37F)](https://chatgpt.com/)
 
-# Debrid Magic v0.5.4
+# Debrid Magic v0.5.5
 
 Gestionnaire de téléchargements Docker pour AllDebrid. Interface web, téléchargement autonome avec aria2 et choix du dossier de destination.
 
@@ -11,8 +11,8 @@ Gestionnaire de téléchargements Docker pour AllDebrid. Interface web, téléch
 - Sélecteur de destination avec les derniers dossiers utilisés.
 - File de préparation persistante : les liens sont débridés côté serveur et transmis à aria2 en arrière-plan.
 - Téléchargements côté serveur via aria2 et tableau de bord.
-- Explorateur des fichiers et dossiers : navigation, création, renommage, favoris et suppression avec confirmation.
-- Historique et favoris persistants dans SQLite.
+- Explorateur des fichiers et dossiers : arborescence déroulante, création, renommage et suppression par lots avec confirmation.
+- Historique persistant dans SQLite.
 
 ## Installation
 
@@ -53,17 +53,23 @@ docker compose up -d
 
 ## Explorateur
 
-- Double-clic : ouvrir un dossier.
-- Clic simple : sélectionner ; boutons Renommer et Supprimer dans la barre d’actions.
-- Clic droit : ouvrir, utiliser comme destination, ajouter aux favoris, renommer ou supprimer.
-- Les favoris et dernières destinations sont enregistrés dans `data/app.db`. La suppression définitive et la suppression récursive d’un dossier non vide demandent une confirmation.
+- La flèche devant un dossier déplie son contenu ; le nom ouvre le dossier.
+- Les cases à cocher permettent la sélection individuelle ou groupée.
+- Un dossier coché sélectionne tout son contenu ; décocher un enfant retire
+  sa branche de la sélection récursive.
+- Les boutons permettent de créer un dossier, de renommer un seul élément
+  ou de supprimer la sélection après confirmation.
+- Les téléchargements actifs et les points de montage imbriqués sont protégés.
+- Le thème clair est utilisé par défaut ; le thème sombre est disponible via
+  le bouton en haut de page.
 
-## Stockages locaux et réseau (v0.5)
+## Stockages locaux
 
-Dans **Stockages**, ajoute un dossier local ou un partage SMB/NFS, donne-lui un nom.
+Dans **Stockages**, ajoute un dossier local et donne-lui un nom.
 Les stockages disponibles sont proposés dans **Explorateur** et dans **Télécharger**.
-Tu peux les renommer et retirer un stockage sans supprimer son contenu. Seuls les stockages nommés sont affichés comme destinations. Le stockage
-initial historique est conservé en arrière-plan pour les anciens téléchargements.
+Tu peux les renommer et retirer un stockage sans supprimer son contenu. Seuls
+les stockages nommés sont affichés comme destinations. Le stockage initial
+historique est conservé en arrière-plan pour les anciens téléchargements.
 
 ### Les deux stockages locaux
 
@@ -83,57 +89,15 @@ du premier stockage est utilisé pour les anciens chemins.
 Les anciens stockages en dehors de ces deux arbres ne seront plus accessibles ;
 leurs fichiers ne sont pas supprimés. Ne monte pas la racine système `/`.
 
-### Monter SMB/NFS directement depuis Debrid Magic (Linux)
+### Montages existants
 
-Utilise à la place **`docker-compose.mounts.yml`**, qui reprend les mêmes chemins
-de données et noms de conteneurs. Dans Arcane, remplace le Compose du projet
-existant par ce fichier ; conserve `.env`, `data/` et `aria2-config/`.
-
-Une préparation unique du dossier dédié sur l'hôte Docker est indispensable pour
-la propagation des montages entre conteneurs. Exemple (en root sur ZimaOS/Linux) :
-
-```bash
-MOUNT_DIR=/DATA/AppData/debrid-magic/mounts
-mkdir -p "$MOUNT_DIR"
-mountpoint -q "$MOUNT_DIR" || mount --bind "$MOUNT_DIR" "$MOUNT_DIR"
-mount --make-rshared "$MOUNT_DIR"
-chmod 0555 "$MOUNT_DIR"
-findmnt -T "$MOUNT_DIR" -o TARGET,PROPAGATION
-```
-
-Le résultat doit indiquer `shared`. Ne modifie pas la propagation de la racine
-du système. Il faut que ce montage partagé soit rétabli avant le démarrage du
-projet après un redémarrage de l'hôte (persistance selon la distribution).
-Dans les variables Arcane / .env :
-`MOUNT_HOST_PATH=/DATA/AppData/debrid-magic/mounts`.
-Rebuild des services `app` et `mounts`, puis déploiement du projet existant.
-
-Depuis le menu Stockages :
-- SMB : IPv4 ou DNS du serveur, nom du partage (sans `//serveur/`),
-  utilisateur/mot de passe et domaine facultatif, version SMB2.1/3.x.
-  Sans utilisateur, le service tente une connexion invité.
-- NFS : IPv4 ou DNS, export absolu (ex. `/volume1/Downloads`), NFS 4.1/4/3.
-  Le serveur NFS doit autoriser le client et l'écriture (UID/GID, root_squash).
-- Reconnecter réessaie un montage configuré après une indisponibilité.
-  Si les identifiants sont erronés, retire puis recrée le stockage.
-- Le retrait refuse les téléchargements actifs, en attente ou en préparation.
-  Le démontage est normal, jamais forcé ni récursif.
-
-Le noyau Linux de l'hôte doit prendre en charge CIFS/NFS et Docker doit être
-rootful, avec support de la propagation des bind mounts.
-Seul le service `mounts` reçoit SYS_ADMIN et le profil AppArmor non confiné.
-Il n'a ni socket Docker, ni port publié. Cette capacité reste sensible :
-réserve le service à un réseau local de confiance. Les identifiants SMB sont
-conservés sur l'hôte dans `mount-config/` (répertoire 0700, fichiers 0600,
-**non chiffrés**), jamais dans Git. Le service tente de remonter les partages
-au démarrage. Le chemin de repli vide est protégé en écriture ; aria2 perd
-DAC_OVERRIDE et DAC_READ_SEARCH dans ce Compose, donc les permissions locales
-et distantes doivent autoriser les écritures nécessaires.
-
-Le statut « Monté » confirme la présence du montage, pas la disponibilité
-instantanée du serveur. Un NFS hard indisponible peut bloquer les opérations
-sur ce partage jusqu'au retour du serveur ; ne force pas son démontage
-pendant un transfert.
+Les montages SMB/NFS doivent être effectués par le système hôte avant le
+déploiement, sous l'un des deux dossiers locaux autorisés. Le service de
+montage dédié a été retiré des Compose. Les anciens enregistrements réseau
+sont conservés sans être proposés dans l'interface et aucun fichier n'est
+supprimé. Termine les transferts existants avant de retirer l'ancien service
+de montage. Les volumes locaux et les montages déjà effectués par l'hôte
+restent accessibles.
 
 ### Télécharger sur ce PC
 
@@ -149,14 +113,11 @@ Un proxy inverse doit permettre les flux longs et les gros fichiers.
 
 Documentation Docker : [propagation des bind mounts](https://docs.docker.com/engine/storage/bind-mounts/#configure-bind-propagation).
 
-Dans l’Explorateur, sélectionne un fichier existant puis **Télécharger sur ce PC** pour le récupérer depuis le stockage.
 
 
 ### ZimaOS : accéder aux stockages locaux
 
-Utilise `docker-compose.yml` pour les stockages locaux (ou
-`docker-compose.mounts.yml` si le montage SMB/NFS depuis l'application est
-nécessaire). Les deux variantes historiques ZimaOS gardent les mêmes réglages.
+Utilise `docker-compose.yml` pour les stockages locaux. Les anciens noms de Compose restent compatibles et utilisent la même configuration sans service de montage.
 Dans **Stockages → Ajouter → Dossier local → Source**, seuls
 « /DATA » et « /media/Download » sont proposés. Choisis leur racine ou un
 sous-dossier, donne-lui un nom et ajoute-le.
