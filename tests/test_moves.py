@@ -123,11 +123,106 @@ class MoveTests(unittest.IsolatedAsyncioTestCase):
     async def test_cross_device_copy_failure_keeps_original(self):
         source = self.data/"file"
         source.write_bytes(b"source")
-        with patch.object(moves,"rename_noreplace",side_effect=OSError(errno.EXDEV,"cross-device")), patch.object(moves,"copy_file",side_effect=OSError(errno.ENOSPC,"no space")):
+        real_rename = moves.rename_noreplace
+        def cross_device_first(src, dst):
+            if src == source:
+                raise OSError(errno.EXDEV,"cross-device")
+            return real_rename(src,dst)
+        with patch.object(moves,"rename_noreplace",side_effect=cross_device_first), patch.object(moves,"copy_file",side_effect=OSError(errno.ENOSPC,"no space")):
             job = await self.move([self.a+"/file"],self.b)
         self.assertTrue(job["failed"])
         self.assertEqual(source.read_bytes(),b"source")
         self.assertEqual(list(self.dest.iterdir()),[])
+
+    async def test_einval_rename_fallback_moves_films_to_new_directory(self):
+        # Reproduce the user's batch: renameat2 returns EINVAL for every file.
+        created = await self.client.post("/api/storage/directories",data={"parent":self.b,"name":"Benny Hill"})
+        dest = created.json()["path"]
+        sources = []
+        for n in range(1,61):
+            name = f"Benny Hill {n:02}.mkv"
+            (self.data/name).write_bytes(f"video-{n}".encode())
+            sources.append(self.a+"/"+name)
+        with patch.object(moves,"rename_noreplace",side_effect=OSError(errno.EINVAL,"Invalid argument")):
+            job = await self.move(sources,dest)
+        self.assertEqual(job["error"],"")
+        self.assertEqual(job["failed"],[])
+        self.assertEqual(len(job["moved"]),60)
+        self.assertEqual((self.dest/"Benny Hill/Benny Hill 60.mkv").read_bytes(),b"video-60")
+        self.assertEqual(list(self.data.iterdir()),[])
+
+    async def test_no_rename_no_hardlinks_fallback_file_and_folder(self):
+        (self.data/"Album/sub").mkdir(parents=True)
+        (self.data/"Album/sub/file").write_bytes(b"album")
+        (self.data/"video").write_bytes(b"video")
+        with patch.object(moves,"rename_noreplace",side_effect=OSError(errno.EINVAL,"unsupported")), patch.object(os,"link",side_effect=OSError(errno.EOPNOTSUPP,"unsupported")):
+            job = await self.move([self.a+"/Album",self.a+"/video"],self.b)
+        self.assertEqual(job["failed"],[])
+        self.assertEqual(job["error"],"")
+        self.assertEqual((self.dest/"Album/sub/file").read_bytes(),b"album")
+        self.assertEqual((self.dest/"video").read_bytes(),b"video")
+        self.assertEqual(list(self.data.iterdir()),[])
+
+    async def test_no_rename_no_hardlinks_copy_failure_no_data_loss(self):
+        source = self.data/"file"
+        source.write_bytes(b"source")
+        def broken_copy(reader, writer, **kwargs):
+            writer.write(b"partial")
+            raise OSError(errno.ENOSPC,"no space")
+        with patch.object(moves,"rename_noreplace",side_effect=OSError(errno.EINVAL,"unsupported")), patch.object(os,"link",side_effect=OSError(errno.EOPNOTSUPP,"unsupported")), patch.object(moves.shutil,"copyfileobj",side_effect=broken_copy):
+            job = await self.move([self.a+"/file"],self.b)
+        self.assertTrue(job["failed"])
+        self.assertEqual(source.read_bytes(),b"source")
+        self.assertEqual(list(self.dest.iterdir()),[])
+
+    async def test_no_rename_no_hardlinks_collision_preserves_both(self):
+        source, target = self.data/"file", self.dest/"file"
+        source.write_bytes(b"source")
+        target.write_bytes(b"existing")
+        with patch.object(moves,"rename_noreplace",side_effect=OSError(errno.EINVAL,"unsupported")), patch.object(os,"link",side_effect=OSError(errno.EOPNOTSUPP,"unsupported")):
+            with self.assertRaisesRegex(AppError,"déjà"):
+                moves.move_entry(source,target,True)
+        self.assertEqual(source.read_bytes(),b"source")
+        self.assertEqual(target.read_bytes(),b"existing")
+
+    async def test_cross_device_then_destination_rename_unsupported(self):
+        source, target = self.data/"file", self.dest/"file"
+        source.write_bytes(b"source")
+        def rename(src,dst):
+            raise OSError(errno.EXDEV if src == source else errno.EINVAL,"unsupported")
+        with patch.object(moves,"rename_noreplace",side_effect=rename), patch.object(os,"link",side_effect=OSError(errno.EXDEV,"cross-device")):
+            await asyncio.to_thread(moves.move_entry,source,target,True)
+        self.assertFalse(source.exists())
+        self.assertEqual(target.read_bytes(),b"source")
+        self.assertEqual(list(self.dest.iterdir()),[target])
+
+    async def test_unsupported_directory_fsync_uses_filesystem_flush(self):
+        real_fsync = os.fsync
+        def fsync(fd):
+            import stat
+            if stat.S_ISDIR(os.fstat(fd).st_mode):
+                raise OSError(errno.EINVAL,"directory fsync unsupported")
+            return real_fsync(fd)
+        source,target = self.data/"file",self.dest/"file"
+        source.write_bytes(b"source")
+        with patch.object(moves,"rename_noreplace",side_effect=OSError(errno.EINVAL,"unsupported")), patch.object(os,"link",side_effect=OSError(errno.EOPNOTSUPP,"unsupported")), patch.object(os,"fsync",side_effect=fsync):
+            await asyncio.to_thread(moves.move_entry,source,target,True)
+        self.assertFalse(source.exists())
+        self.assertEqual(target.read_bytes(),b"source")
+
+    async def test_source_change_during_fallback_prevents_deletion(self):
+        source,target = self.data/"file",self.dest/"file"
+        source.write_bytes(b"source")
+        real_copy = moves.shutil.copyfileobj
+        def changed(reader,writer,**kwargs):
+            real_copy(reader,writer,**kwargs)
+            with source.open("ab") as f:
+                f.write(b"changed")
+        with patch.object(moves,"rename_noreplace",side_effect=OSError(errno.EINVAL,"unsupported")), patch.object(os,"link",side_effect=OSError(errno.EOPNOTSUPP,"unsupported")), patch.object(moves.shutil,"copyfileobj",side_effect=changed):
+            job = await self.move([self.a+"/file"],self.b)
+        self.assertIn("changé",job["failed"][0]["error"])
+        self.assertEqual(source.read_bytes(),b"sourcechanged")
+        self.assertFalse(target.exists())
 
     async def test_cross_device_real_filesystems(self):
         if not Path("/dev/shm").is_dir() or self.data.stat().st_dev == Path("/dev/shm").stat().st_dev:

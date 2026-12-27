@@ -296,3 +296,16 @@ test("failed folder creation retains the selected destination and permits retry"
   assert.equal(element("move-folder-name").value,"Existant");
   assert.equal(element("move-choose").disabled,false);
 });
+test("failed batch result is concise and detailed paths remain in a collapsed list", () => {
+  const result=evaluate(`(() => {
+    const job={id:"test",state:"done",moved:[],error:"",failed:Array.from({length:60},(_,i)=>({path:"film-"+i,error:"[Errno 22] <Invalid>"}))};
+    return JSON.stringify({summary:moveResultSummary(job),html:moveResultHtml(job)});
+  })()`);
+  const data=JSON.parse(result);
+  assert.equal(data.summary,"0 éléments déplacés · 60 échecs");
+  assert.ok(data.html.includes("<details class=\"move-result-details\">"));
+  assert.ok(!data.html.includes("<details open"));
+  assert.ok(data.html.includes("film-59"));
+  assert.ok(data.html.includes("&lt;Invalid&gt;"));
+  assert.ok(!data.html.includes("<Invalid>"));
+});

@@ -1,6 +1,6 @@
 [![Developed with ChatGPT](https://img.shields.io/badge/Developed%20with-ChatGPT-10A37F)](https://chatgpt.com/)
 
-# Debrid Magic v0.5.7
+# Debrid Magic v0.5.8
 
 Gestionnaire de téléchargements Docker pour AllDebrid. Interface web, téléchargement autonome avec aria2 et choix du dossier de destination.
 
@@ -60,7 +60,7 @@ docker compose up -d
   sa branche de la sélection récursive.
 - Les boutons permettent de créer un dossier, de renommer un seul élément
   ou de déplacer/supprimer la sélection après confirmation.
-- **Déplacer** permet de choisir un dossier du stockage actuel ou d’un autre stockage nommé. Aucun fichier existant n’est écrasé. Sur un autre système de fichiers, la copie est terminée et vérifiée (inventaire, tailles, source inchangée) avant la suppression de la source.
+- **Déplacer** permet de choisir un dossier du stockage actuel ou d’un autre stockage nommé. Aucun fichier existant n’est écrasé. Le renommage atomique est privilégié ; sur un volume qui ne le prend pas en charge, un lien physique sans écrasement ou une copie exclusive est utilisé. En cas de copie, l’inventaire et les tailles sont vérifiés ainsi que l’absence de modification de la source, avant suppression de l’original. Si le volume ne permet pas la publication atomique, une copie en cours peut être visible à destination ; en cas d’interruption, vérifie les deux emplacements avant de relancer.
 - Dans la fenêtre **Déplacer**, crée un nouveau dossier avec **Créer ici** ; le sélecteur ouvre automatiquement ce dossier, puis **Déplacer ici** confirme la destination.
 - Le déplacement continue côté serveur pendant la navigation. Évite de reconstruire le conteneur pendant un déplacement ; après une interruption, vérifie les deux emplacements avant de relancer. Les nouveaux téléchargements attendent la fin du déplacement pour leur préparation.
 - Les téléchargements actifs et les points de montage imbriqués sont protégés.

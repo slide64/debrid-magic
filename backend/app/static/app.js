@@ -10,7 +10,7 @@ const state = {
   explorerRequest: null, pickerRequest: null, pickerPath: "", pickerValid: false,
   pendingBatch: null, submitting: false, confirmResolve: null,
   selectionAnchor: null, downloadSelection: new Set(), downloadItems: new Map(), downloadBusy: false,
-  movePaths: null, movePath: "", moveValid: false, moveRequest: null, moveFolderReady: false, moveCreating: null, moveJob: null, movePolling: false,
+  movePaths: null, movePath: "", moveValid: false, moveRequest: null, moveFolderReady: false, moveCreating: null, moveJob: null, movePolling: false, moveDismissed: null,
   torrents: new Map(), torrentAt: 0, torrentFilter: "",
   links: [], linkAt: 0, linkSelection: new Set(), linkFilter: "", linkSource: "all", linkWarnings: [],
   dashboard: null, dashboardAt: 0, toastTimer: null,
@@ -793,6 +793,7 @@ async function storageView(path = "", scope = state.scope) {
       <span class="selection-count" id="explorer-count">0 sélection</span>
       <button class="secondary" id="explorer-clear" disabled>Effacer</button>
     </div>
+    <div id="explorer-move-result" class="hidden"></div>
     <section class="explorer-table"><div class="explorer-head"><span>Nom</span><span>Taille</span><span>Modifié</span></div>
       <div id="explorer-entries">${explorerRows(state.explorerRoots)}</div>
     </section>`;
@@ -1192,9 +1193,30 @@ async function submitMove() {
     toast("Déplacement en cours…"); pollMove();
   } catch(error) { toast(error.message,true); if (state.movePaths === paths) $("move-choose").disabled = !state.moveValid; }
 }
+function moveResultSummary(job) {
+  if (job.error) return "Déplacement refusé";
+  const moved = plural(job.moved.length,"élément déplacé","éléments déplacés");
+  return job.failed.length ? moved + " · " + plural(job.failed.length,"échec") : moved;
+}
+function moveResultHtml(job) {
+  const hasErrors = !!job.error || job.failed.length > 0;
+  return `<div class="move-result ${hasErrors ? "move-result-error" : ""}">
+    <div class="move-result-header"><strong>${esc(moveResultSummary(job))}</strong><button class="secondary" id="move-dismiss">Fermer</button></div>
+    ${hasErrors ? `<details class="move-result-details"><summary>Afficher les détails</summary><ul>${job.error ? `<li>${esc(job.error)}</li>` : ""}${job.failed.map(f => `<li><strong>${esc(visiblePath(f.path))}</strong> : ${esc(f.error)}</li>`).join("")}</ul></details>` : ""}
+    </div>`;
+}
 function renderMoveStatus() {
   const job = state.moveJob, running = job?.state === "running";
-  if ($("explorer-move-status")) $("explorer-move-status").textContent = running ? "Déplacement en cours : " + (job.moved.length + job.failed.length) + "/" + job.total : job?.error || (job?.failed.length ? job.failed.map(f => visiblePath(f.path) + " : " + f.error).join(" · ") : "");
+  if ($("explorer-move-status")) $("explorer-move-status").textContent = running ? "Déplacement en cours : " + (job.moved.length + job.failed.length) + "/" + job.total : "";
+  const result = $("explorer-move-result");
+  if (result) {
+    const show = job?.state === "done" && state.moveDismissed !== job.id;
+    result.classList.toggle("hidden", !show);
+    if (show && result.dataset.jobId !== job.id) {
+      result.innerHTML = moveResultHtml(job);
+      result.dataset.jobId = job.id;
+    }
+  }
   if ($("global-move-status")) { $("global-move-status").classList.toggle("hidden",!running); $("global-move-status").textContent = running ? "↪ " + visiblePath(job.current || job.destination) + " · " + (job.moved.length + job.failed.length) + "/" + job.total : ""; }
   if (state.route === "storage") syncExplorerChecks();
 }
@@ -1206,8 +1228,8 @@ async function pollMove(initial = false) {
     const data = await api("/api/storage/move-status"); state.moveJob = data.job;
     renderMoveStatus();
     if (state.moveJob?.state === "done" && previous?.state === "running") {
-      const job = state.moveJob, error = job.error || job.failed.map(f=>f.error).join(" · ");
-      toast(error ? job.moved.length + " déplacé(s) · " + error : plural(job.moved.length,"élément déplacé","éléments déplacés"),!!error);
+      const job = state.moveJob, error = !!job.error || job.failed.length > 0;
+      toast(moveResultSummary(job) + (error ? " — voir les détails dans l’explorateur." : ""),error);
       if (state.route === "storage") storageView(state.folder,state.scope);
     } else if (!initial && previous?.state === "running" && !state.moveJob) {
       toast("Le serveur a redémarré pendant le déplacement. Vérifie la source et la destination.",true);
@@ -1239,6 +1261,7 @@ app.addEventListener("click", event => {
     if (button.hasAttribute("data-explorer-open")) return storageView(button.dataset.explorerOpen);
     if (button.id === "explorer-clear") { state.selectionAnchor = null; state.explorerSelection.clear(); return syncExplorerChecks(); }
     if (button.id === "explorer-move") return openMovePicker();
+    if (button.id === "move-dismiss") { state.moveDismissed = state.moveJob?.id; return renderMoveStatus(); }
     if (button.id === "download-clear") { state.selectionAnchor = null; state.downloadSelection.clear(); return syncDownloadChecks(); }
     if (button.dataset.batchAction) return performDownloadBatch(button.dataset.batchAction);
     if (button.id === "explorer-rename") return renameSelectedEntry();

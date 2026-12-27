@@ -256,3 +256,13 @@ button.success:hover:not(:disabled) { background:#166534; }
 .browser-file{user-select:none;cursor:default}
 .browser-download{padding:9px 13px;border-radius:9px;color:var(--blue);text-decoration:none;font-size:20px;font-weight:700}
 .browser-download:hover{background:var(--panel2)}
+
+/* A large failed batch must not take over the explorer toolbar. */
+.move-result{margin:0 0 12px;padding:10px 14px;border:1px solid var(--border);background:var(--panel);border-radius:11px;color:var(--green)}
+.move-result-error{color:var(--red)}
+.move-result-header{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.move-result-header button{padding:7px 10px}
+.move-result-details{font-size:13px;color:var(--text);margin-top:5px}
+.move-result-details summary{cursor:pointer;color:var(--muted)}
+.move-result-details ul{max-height:210px;overflow:auto;overflow-wrap:anywhere;margin:8px 0 0;padding-left:22px}
+.move-result-details li{padding:4px 0}

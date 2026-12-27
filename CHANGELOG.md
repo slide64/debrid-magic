@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.8
+
+- Correction de l’erreur 22 (EINVAL) sur les volumes ne prenant pas en charge le renommage atomique sans écrasement. Repli sécurisé par lien physique ou copie exclusive vérifiée.
+- Résultat des déplacements compact avec détails déroulants, sans saturer l’explorateur lors d’un échec groupé.
+
 ## 0.5.7
 
 - Création d’un dossier directement dans la fenêtre de déplacement, avec ouverture automatique du nouveau dossier et conservation de la sélection.
