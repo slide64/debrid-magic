@@ -21,8 +21,8 @@ services:
       - ./data:/data
       - ${STORAGE_HOST_PATH}:/storage
       - ${STORAGE_LOCAL_HOST_PATH:-./local-storage}:/storage-local
-      - /DATA:/DATA
-      - /media:/media
+      - ${STORAGE_DATA_HOST_PATH:-/DATA}:/DATA
+      - ${STORAGE_MEDIA_HOST_PATH:-/media}:/media
     depends_on:
       - aria2
     restart: unless-stopped
@@ -44,8 +44,8 @@ services:
       - ./aria2-config:/config
       - ${STORAGE_HOST_PATH}:/storage
       - ${STORAGE_LOCAL_HOST_PATH:-./local-storage}:/storage-local
-      - /DATA:/DATA
-      - /media:/media
+      - ${STORAGE_DATA_HOST_PATH:-/DATA}:/DATA
+      - ${STORAGE_MEDIA_HOST_PATH:-/media}:/media
     restart: unless-stopped
     networks:
       - app-net

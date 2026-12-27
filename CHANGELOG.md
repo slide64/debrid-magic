@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.2
+
+- Accès direct aux volumes locaux /DATA et /media dans les Compose principaux.
+- Aucun service de montage ni privilège supplémentaire requis pour le stockage local.
+- Variables facultatives pour adapter les chemins des volumes aux autres hôtes Linux.
+
 ## 0.5.1
 
 - Compose dédié à ZimaOS : accès aux données /DATA, disques /media et /DATA/.media si présent.

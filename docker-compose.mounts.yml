@@ -13,6 +13,8 @@ services:
       DATABASE_PATH: /data/app.db
       STORAGE_ROOT: /storage
       STORAGE_LOCAL_ROOT: /storage-local
+      STORAGE_ZIMA_DATA_ROOT: /DATA
+      STORAGE_ZIMA_MEDIA_ROOT: /media
       STORAGE_MOUNT_ROOT: /storage-mounts
       MOUNT_RPC_URL: http://mounts:8090
       MOUNT_RPC_SECRET: ${ARIA2_RPC_SECRET:?Définis ARIA2_RPC_SECRET}
@@ -22,6 +24,8 @@ services:
       - ./data:/data
       - ${STORAGE_HOST_PATH}:/storage
       - ${STORAGE_LOCAL_HOST_PATH:-./local-storage}:/storage-local
+      - ${STORAGE_DATA_HOST_PATH:-/DATA}:/DATA
+      - ${STORAGE_MEDIA_HOST_PATH:-/media}:/media
       - ${MOUNT_HOST_PATH:?Définis MOUNT_HOST_PATH}:/storage-mounts:rslave
     depends_on:
       aria2:
@@ -53,6 +57,8 @@ services:
       - ./aria2-config:/config
       - ${STORAGE_HOST_PATH}:/storage
       - ${STORAGE_LOCAL_HOST_PATH:-./local-storage}:/storage-local
+      - ${STORAGE_DATA_HOST_PATH:-/DATA}:/DATA
+      - ${STORAGE_MEDIA_HOST_PATH:-/media}:/media
       - ${MOUNT_HOST_PATH:?Définis MOUNT_HOST_PATH}:/storage-mounts:rslave
     restart: unless-stopped
     networks:

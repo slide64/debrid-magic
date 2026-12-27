@@ -13,12 +13,16 @@ services:
       DATABASE_PATH: /data/app.db
       STORAGE_ROOT: /storage
       STORAGE_LOCAL_ROOT: /storage-local
+      STORAGE_ZIMA_DATA_ROOT: /DATA
+      STORAGE_ZIMA_MEDIA_ROOT: /media
     ports:
       - "${WEB_PORT:-8079}:8000"
     volumes:
       - ./data:/data
       - ${STORAGE_HOST_PATH}:/storage
       - ${STORAGE_LOCAL_HOST_PATH:-./local-storage}:/storage-local
+      - ${STORAGE_DATA_HOST_PATH:-/DATA}:/DATA
+      - ${STORAGE_MEDIA_HOST_PATH:-/media}:/media
     depends_on:
       - aria2
     restart: unless-stopped
@@ -40,6 +44,8 @@ services:
       - ./aria2-config:/config
       - ${STORAGE_HOST_PATH}:/storage
       - ${STORAGE_LOCAL_HOST_PATH:-./local-storage}:/storage-local
+      - ${STORAGE_DATA_HOST_PATH:-/DATA}:/DATA
+      - ${STORAGE_MEDIA_HOST_PATH:-/media}:/media
     restart: unless-stopped
     networks:
       - app-net

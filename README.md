@@ -1,6 +1,6 @@
 [![Developed with ChatGPT](https://img.shields.io/badge/Developed%20with-ChatGPT-10A37F)](https://chatgpt.com/)
 
-# Debrid Magic v0.5.1
+# Debrid Magic v0.5.2
 
 Gestionnaire de téléchargements Docker pour AllDebrid. Interface web, téléchargement autonome avec aria2 et choix du dossier de destination.
 
@@ -66,11 +66,12 @@ initial reste protégé pour conserver les chemins de téléchargement existants
 
 ### Dossiers locaux complémentaires
 
-Le Compose de base permet de parcourir le dossier principal `STORAGE_HOST_PATH`
-et un second répertoire hôte autorisé par `STORAGE_LOCAL_HOST_PATH` (par défaut
-`./local-storage`). Place les disques locaux ou les montages déjà effectués par
-l'hôte sous un répertoire commun autorisé ou ajoute les mêmes bind mounts sous
-`/storage-local` dans **app et aria2**. Ne monte pas la racine système `/`.
+Le Compose principal donne directement accès aux volumes locaux sous
+`/DATA` et `/media` dans app et aria2. Le dossier initial `STORAGE_HOST_PATH`
+reste inchangé ; un dossier complémentaire `STORAGE_LOCAL_HOST_PATH` reste
+facultatif. Pour un autre système Linux, adapte `STORAGE_DATA_HOST_PATH`
+et `STORAGE_MEDIA_HOST_PATH` aux deux arbres de données autorisés.
+Ne monte pas la racine système `/`.
 
 ### Monter SMB/NFS directement depuis Debrid Magic (Linux)
 
@@ -143,12 +144,15 @@ Dans l’Explorateur, sélectionne un fichier existant puis **Télécharger sur 
 
 ### ZimaOS : accéder aux disques locaux
 
-Utilise **`docker-compose.zimaos.yml`** (SMB/NFS inclus) ou
-**`docker-compose.zimaos-local.yml`** (sans service de montage réseau),
-dans le même projet Arcane. Aucun changement de `STORAGE_HOST_PATH` ni de
-`STORAGE_LOCAL_HOST_PATH` n'est requis : les anciens stockages restent inchangés.
+Le **`docker-compose.yml`** principal suffit pour accéder aux volumes locaux
+de ZimaOS. Le **`docker-compose.mounts.yml`** ajoute la possibilité de monter
+des partages SMB/NFS depuis Debrid Magic. Les deux fichiers historiques
+`docker-compose.zimaos-local.yml` et `docker-compose.zimaos.yml` restent disponibles
+avec les mêmes configurations respectives. Utilise le même projet Arcane.
+Aucun changement des variables existantes n'est nécessaire : les anciens
+stockages restent inchangés.
 
-Le Compose ZimaOS monte `/DATA` et `/media` dans app et aria2 aux mêmes
+Les deux Compose montent `/DATA` et `/media` dans app et aria2 aux mêmes
 chemins que sur l'hôte. Dans **Stockages → Ajouter → Dossier local → Source**,
 choisis « ZimaOS – données (/DATA) » ou « ZimaOS – disques (/media) ».
 Si `/DATA/.media` existe, une troisième source permet d'y accéder.
