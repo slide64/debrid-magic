@@ -99,6 +99,37 @@ class NewFeatures(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(AppError):
             storage_module.storage.delete(virtual + "/AppData", True)
 
+    async def test_exact_two_sources_preserve_legacy_paths(self):
+        data = self.root.parent / "DATA"
+        media = self.root.parent / "media"
+        download = media / "Download"
+        data.mkdir(); media.mkdir(); download.mkdir()
+        (data / "AppData").mkdir()
+        (data / "Films").mkdir()
+        (download / "Series").mkdir()
+        (media / "Outside").mkdir()
+        (data / "Link").symlink_to(download / "Series", target_is_directory=True)
+        registry.settings.storage_zima_data_root = str(data)
+        registry.settings.storage_download_root = str(download)
+        result = await self.client.get("/api/locations")
+        self.assertEqual([(s["id"],s["label"]) for s in result.json()["sources"]],
+                         [("zima_data","/DATA"),("zima_download","/media/Download")])
+        self.assertEqual((await self.client.get("/api/locations/source/zima_download")).json()["folders"], ["Series"])
+        self.assertEqual((await self.client.get("/api/locations/source/zima_data")).json()["folders"], ["Films","Link"])
+        for source,target in (("zima_data",data),("zima_download",download)):
+            result = await self.client.post("/api/locations",json={"label":"Racine","source":source,"path":""})
+            self.assertEqual(result.status_code,200)
+            virtual = "@" + result.json()["id"]
+            self.assertEqual(storage_module.storage.resolve(virtual),target)
+            with self.assertRaises(AppError):
+                storage_module.storage.delete(virtual,True)
+        result = await self.client.post("/api/locations",json={"label":"Autre","source":"extra","path":""})
+        self.assertEqual(result.status_code,400)
+        self.assertEqual(registry.local_path("zima_media","Download/Series",selecting=True),download/"Series")
+        with self.assertRaises(AppError):
+            registry.local_path("zima_media","Outside",selecting=True)
+        self.assertEqual(storage_module.storage.resolve(""),self.root)
+
     async def test_reject_outside_local_root(self):
         response = await self.client.post("/api/locations",json={"label":"escape","source":"extra","path":"../"})
         self.assertEqual(response.status_code,400)

@@ -12,17 +12,23 @@ services:
       ARIA2_RPC_SECRET: ${ARIA2_RPC_SECRET}
       DATABASE_PATH: /data/app.db
       STORAGE_ROOT: /storage
-      STORAGE_LOCAL_ROOT: /storage-local
       STORAGE_ZIMA_DATA_ROOT: /DATA
-      STORAGE_ZIMA_MEDIA_ROOT: /media
+      STORAGE_DOWNLOAD_ROOT: /media/Download
     ports:
       - "${WEB_PORT:-8079}:8000"
     volumes:
       - ./data:/data
-      - ${STORAGE_HOST_PATH}:/storage
-      - ${STORAGE_LOCAL_HOST_PATH:-./local-storage}:/storage-local
-      - ${STORAGE_DATA_HOST_PATH:-/DATA}:/DATA
-      - ${STORAGE_MEDIA_HOST_PATH:-/media}:/media
+      - "${STORAGE_HOST_PATH:-${STORAGE_DATA_HOST_PATH:-/DATA}/Downloads}:/storage"
+      - type: bind
+        source: ${STORAGE_DATA_HOST_PATH:-/DATA}
+        target: /DATA
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${STORAGE_DOWNLOAD_HOST_PATH:-/media/Download}
+        target: /media/Download
+        bind:
+          create_host_path: false
     depends_on:
       - aria2
     restart: unless-stopped
@@ -42,10 +48,17 @@ services:
       UPDATE_TRACKERS: "false"
     volumes:
       - ./aria2-config:/config
-      - ${STORAGE_HOST_PATH}:/storage
-      - ${STORAGE_LOCAL_HOST_PATH:-./local-storage}:/storage-local
-      - ${STORAGE_DATA_HOST_PATH:-/DATA}:/DATA
-      - ${STORAGE_MEDIA_HOST_PATH:-/media}:/media
+      - "${STORAGE_HOST_PATH:-${STORAGE_DATA_HOST_PATH:-/DATA}/Downloads}:/storage"
+      - type: bind
+        source: ${STORAGE_DATA_HOST_PATH:-/DATA}
+        target: /DATA
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${STORAGE_DOWNLOAD_HOST_PATH:-/media/Download}
+        target: /media/Download
+        bind:
+          create_host_path: false
     restart: unless-stopped
     networks:
       - app-net

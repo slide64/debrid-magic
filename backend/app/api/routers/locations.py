@@ -67,6 +67,8 @@ async def create(request: NewLocation):
         try:
             label = label_value(request.label)
             if request.kind == "local":
+                if getattr(settings, "storage_download_root", "") and request.source not in {s["id"] for s in source_options()}:
+                    raise AppError("Choisis l'une des deux sources locales autorisées.")
                 await asyncio.to_thread(local_path, request.source, request.path, selecting=True)
             elif request.kind in {"smb", "nfs"}:
                 if not settings.mount_rpc_url or not settings.mount_rpc_secret:

@@ -23,16 +23,17 @@ def get_location(id: str) -> dict:
 
 
 def source_options() -> list[dict]:
-    sources = [{"id": "default", "label": "Stockage initial"},
-               {"id": "extra", "label": "Autres dossiers locaux"}]
+    # The current Compose exposes only the two configured data trees.
+    sources = []
     if getattr(settings, "storage_zima_data_root", ""):
-        sources.append({"id": "zima_data", "label": "ZimaOS – données (/DATA)"})
-        disks = Path(settings.storage_zima_data_root) / ".media"
-        if disks.is_dir():
-            sources.append({"id": "zima_disks", "label": "ZimaOS – disques (/DATA/.media)"})
+        sources.append({"id": "zima_data", "label": "/DATA"})
+    if getattr(settings, "storage_download_root", ""):
+        sources.append({"id": "zima_download", "label": "/media/Download"})
+        return sources
+    # Keep older Compose files usable until they are replaced.
     if getattr(settings, "storage_zima_media_root", ""):
-        sources.append({"id": "zima_media", "label": "ZimaOS – disques (/media)"})
-    return sources
+        sources.append({"id": "zima_media", "label": "/media"})
+    return sources or [{"id": "default", "label": "Stockage initial"}]
 
 
 def local_source(source: str) -> Path:
@@ -43,15 +44,24 @@ def local_source(source: str) -> Path:
     if source in {"zima_data", "zima_disks"} and getattr(settings, "storage_zima_data_root", ""):
         root = Path(settings.storage_zima_data_root)
         return (root / ".media" if source == "zima_disks" else root).resolve()
-    if source == "zima_media" and getattr(settings, "storage_zima_media_root", ""):
-        return Path(settings.storage_zima_media_root).resolve()
+    download_root = getattr(settings, "storage_download_root", "")
+    if source == "zima_download" and download_root:
+        return Path(download_root).resolve()
+    if source == "zima_media":
+        if getattr(settings, "storage_zima_media_root", ""):
+            return Path(settings.storage_zima_media_root).resolve()
+        if download_root:
+            # Previously saved /media/Download/... aliases retain their
+            # original relative path; paths outside Download are not allowed.
+            return Path(download_root).parent.resolve()
     raise AppError("Source locale inconnue.")
 
 
 def zima_roots() -> list[Path]:
     return [Path(value).resolve() for value in (
         getattr(settings, "storage_zima_data_root", ""),
-        getattr(settings, "storage_zima_media_root", "")) if value]
+        getattr(settings, "storage_zima_media_root", ""),
+        getattr(settings, "storage_download_root", "")) if value]
 
 
 def zima_safe(path: Path) -> bool:
@@ -76,8 +86,13 @@ def local_path(source: str, relative: str, *, selecting=False) -> Path:
     if source.startswith("zima_"):
         if not zima_safe(root / relative) or not zima_safe(target):
             raise AppError("Dossier système ou hors des stockages ZimaOS autorisés.")
-        if selecting and (target in zima_roots() or any(target == r / ".media" for r in zima_roots())):
-            raise AppError("Choisis un dossier de données ou un disque, pas la racine générale de ZimaOS.")
+        if selecting:
+            root_is_allowed = bool(getattr(settings, "storage_download_root", "")) and target in {
+                Path(value).resolve() for value in (getattr(settings, "storage_zima_data_root", ""),
+                    getattr(settings, "storage_download_root", "")) if value
+            }
+            if not root_is_allowed and (target in zima_roots() or any(target == r / ".media" for r in zima_roots())):
+                raise AppError("Choisis un dossier de données ou un disque, pas la racine générale de ZimaOS.")
     elif not target.is_relative_to(root):
         raise AppError("Dossier local inaccessible.")
     if not target.is_dir():

@@ -11,6 +11,7 @@ class Settings:
     aria2_rpc_secret: str = os.getenv("ARIA2_RPC_SECRET", "").strip()
     database_path: str = os.getenv("DATABASE_PATH", "/data/app.db").strip()
     storage_zima_data_root: str = os.getenv("STORAGE_ZIMA_DATA_ROOT", "").rstrip("/")
+    storage_download_root: str = os.getenv("STORAGE_DOWNLOAD_ROOT", "").rstrip("/")
     storage_zima_media_root: str = os.getenv("STORAGE_ZIMA_MEDIA_ROOT", "").rstrip("/")
     storage_local_root: str = os.getenv("STORAGE_LOCAL_ROOT", "/storage-local").rstrip("/")
     storage_mount_root: str = os.getenv("STORAGE_MOUNT_ROOT", "/storage-mounts").rstrip("/")

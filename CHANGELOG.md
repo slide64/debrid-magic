@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.3
+
+- Deux sources locales seulement : /DATA et /media/Download, configurables dans .env.
+- Retrait d'« Autres dossiers locaux » et des sources supplémentaires du sélecteur.
+- Conservation du chemin historique /storage et des données existantes.
+
 ## 0.5.2
 
 - Accès direct aux volumes locaux /DATA et /media dans les Compose principaux.

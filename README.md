@@ -1,6 +1,6 @@
 [![Developed with ChatGPT](https://img.shields.io/badge/Developed%20with-ChatGPT-10A37F)](https://chatgpt.com/)
 
-# Debrid Magic v0.5.2
+# Debrid Magic v0.5.3
 
 Gestionnaire de téléchargements Docker pour AllDebrid. Interface web, téléchargement autonome avec aria2 et choix du dossier de destination.
 
@@ -26,7 +26,8 @@ Renseigner les variables du fichier `.env` local :
 
 - `ALLDEBRID_API_KEY` : clé API AllDebrid personnelle.
 - `ARIA2_RPC_SECRET` : secret aléatoire pour aria2 (générable avec `openssl rand -hex 32`).
-- `STORAGE_HOST_PATH` : dossier de téléchargement sur l'hôte (par défaut dans le modèle : `/DATA/Downloads`).
+- `STORAGE_DATA_HOST_PATH` : premier stockage local (par défaut `/DATA`).
+- `STORAGE_DOWNLOAD_HOST_PATH` : deuxième stockage local (par défaut `/media/Download`).
 - `WEB_PORT` : port HTTP (8079 par défaut).
 
 Ne jamais publier le fichier `.env`.
@@ -35,7 +36,7 @@ Ne jamais publier le fichier `.env`.
 docker compose up -d --build
 ```
 
-Le build récupère automatiquement le code depuis ce dépôt public, sans jeton GitHub. Les dossiers locaux `data/` et `aria2-config/` conservent les données et la configuration. Les fichiers téléchargés sont stockés sous `STORAGE_HOST_PATH`.
+Le build récupère automatiquement le code depuis ce dépôt public, sans jeton GitHub. Les dossiers locaux `data/` et `aria2-config/` conservent les données et la configuration. Les fichiers sont téléchargés dans le stockage sélectionné. Le chemin historique `/storage` reste associé à `/DATA/Downloads` par défaut, ou à l’ancienne variable `STORAGE_HOST_PATH` si elle est encore définie.
 
 Interface : `http://IP_DU_SERVEUR:8079` (adapter le port si nécessaire).
 
@@ -64,14 +65,23 @@ Les stockages disponibles sont proposés dans **Explorateur** et dans **Téléch
 Tu peux les renommer et retirer un stockage sans supprimer son contenu. Le stockage
 initial reste protégé pour conserver les chemins de téléchargement existants.
 
-### Dossiers locaux complémentaires
+### Les deux stockages locaux
 
-Le Compose principal donne directement accès aux volumes locaux sous
-`/DATA` et `/media` dans app et aria2. Le dossier initial `STORAGE_HOST_PATH`
-reste inchangé ; un dossier complémentaire `STORAGE_LOCAL_HOST_PATH` reste
-facultatif. Pour un autre système Linux, adapte `STORAGE_DATA_HOST_PATH`
-et `STORAGE_MEDIA_HOST_PATH` aux deux arbres de données autorisés.
-Ne monte pas la racine système `/`.
+Les Compose exposent par défaut uniquement les dossiers de données `/DATA`
+et `/media/Download` dans le sélecteur. Les deux répertoires doivent exister
+sur l'hôte. Dans `.env` :
+
+```env
+STORAGE_DATA_HOST_PATH=/DATA
+STORAGE_DOWNLOAD_HOST_PATH=/media/Download
+```
+
+Le chemin historique des téléchargements reste conservé pour ne pas déplacer
+les fichiers ni casser les téléchargements enregistrés. Si tu avais un
+`STORAGE_HOST_PATH` personnalisé, conserve-le ; sinon le dossier Downloads
+du premier stockage est utilisé pour les anciens chemins.
+Les anciens stockages en dehors de ces deux arbres ne seront plus accessibles ;
+leurs fichiers ne sont pas supprimés. Ne monte pas la racine système `/`.
 
 ### Monter SMB/NFS directement depuis Debrid Magic (Linux)
 
@@ -142,26 +152,17 @@ Documentation Docker : [propagation des bind mounts](https://docs.docker.com/eng
 Dans l’Explorateur, sélectionne un fichier existant puis **Télécharger sur ce PC** pour le récupérer depuis le stockage.
 
 
-### ZimaOS : accéder aux disques locaux
+### ZimaOS : accéder aux stockages locaux
 
-Le **`docker-compose.yml`** principal suffit pour accéder aux volumes locaux
-de ZimaOS. Le **`docker-compose.mounts.yml`** ajoute la possibilité de monter
-des partages SMB/NFS depuis Debrid Magic. Les deux fichiers historiques
-`docker-compose.zimaos-local.yml` et `docker-compose.zimaos.yml` restent disponibles
-avec les mêmes configurations respectives. Utilise le même projet Arcane.
-Aucun changement des variables existantes n'est nécessaire : les anciens
-stockages restent inchangés.
-
-Les deux Compose montent `/DATA` et `/media` dans app et aria2 aux mêmes
-chemins que sur l'hôte. Dans **Stockages → Ajouter → Dossier local → Source**,
-choisis « ZimaOS – données (/DATA) » ou « ZimaOS – disques (/media) ».
-Si `/DATA/.media` existe, une troisième source permet d'y accéder.
-Choisis le dossier ou le disque, donne-lui un nom et ajoute-le.
-Les liens symboliques ZimaOS vers d'autres dossiers de données autorisés
-sont suivis dans ce sélecteur. Les racines générales et les dossiers
-AppData ne sont pas proposés comme destinations ; les autres chemins
-système ne sont pas montés. Les deux arbres de données sont accessibles
-en lecture/écriture aux conteneurs : ce Compose est prévu uniquement
-pour un réseau local de confiance. Après ajout d'un nouveau disque ou
-modification des montages de l'hôte, redéploie les conteneurs pour actualiser
-les bind mounts. Vérifie que le disque est monté sur l'hôte avant d'écrire.
+Utilise `docker-compose.yml` pour les stockages locaux (ou
+`docker-compose.mounts.yml` si le montage SMB/NFS depuis l'application est
+nécessaire). Les deux variantes historiques ZimaOS gardent les mêmes réglages.
+Dans **Stockages → Ajouter → Dossier local → Source**, seuls
+« /DATA » et « /media/Download » sont proposés. Choisis leur racine ou un
+sous-dossier, donne-lui un nom et ajoute-le.
+Les liens symboliques sont suivis lorsqu'ils mènent à un emplacement autorisé.
+Les dossiers AppData restent protégés dans le sélecteur. Les deux arbres de
+données sont accessibles en lecture/écriture aux conteneurs : ce Compose est
+prévu uniquement pour un réseau local de confiance. Redéploie les conteneurs
+après une modification des montages de l'hôte et vérifie que les dossiers
+sont effectivement montés avant d'écrire.
