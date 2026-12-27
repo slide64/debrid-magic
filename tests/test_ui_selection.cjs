@@ -248,3 +248,51 @@ test("PC file selection supports click and modifiers", () => {
   })()`,ctx);
   assert.deepEqual(JSON.parse(result),{range:[1,2,3],after:[1,3]});
 });
+
+test("move picker can create a folder in the source parent and auto-open the new destination", async () => {
+  const {ctx,element,requests}=pickerContext([legacy,namedA,namedB]);
+  ctx.FormData=FormData;
+  const fetch=ctx.fetch;
+  ctx.fetch=async (url,options)=>{
+    if(url==="/api/storage/directories"){
+      assert.equal(options.method,"POST");
+      assert.equal(options.body.get("parent"),anime);
+      assert.equal(options.body.get("name"),"Nouveau");
+      return {ok:true,json:async()=>({ok:true,path:anime+"/Nouveau"})};
+    }
+    return fetch(url,options);
+  };
+  await vm.runInContext(`(async()=>{toast=()=>{};await loadLocations();state.movePaths=["${anime}/film.mkv"];await browseMove("${anime}");})()`,ctx);
+  assert.equal(element("move-choose").disabled,true);
+  assert.equal(element("move-create-form").classList.contains("hidden"),false);
+  assert.equal(element("move-create-button").disabled,false);
+  element("move-folder-name").value="Nouveau";
+  await vm.runInContext("createMoveFolder()",ctx);
+  assert.equal(element("move-current").textContent,"Animes / Nouveau");
+  assert.equal(element("move-choose").disabled,false);
+  assert.equal(element("move-folder-name").value,"");
+  assert.equal(vm.runInContext("state.movePaths[0]",ctx),anime+"/film.mkv");
+  assert.ok(requests.some(url=>url.endsWith(encodeURIComponent(anime+"/Nouveau"))));
+});
+test("move picker prevents creation inside a selected directory or an unavailable storage", async () => {
+  const {ctx,element}=pickerContext([legacy,namedA,namedB]);
+  await vm.runInContext(`(async()=>{await loadLocations();state.movePaths=["${anime}/folder"];await browseMove("${anime}/folder");})()`,ctx);
+  assert.equal(element("move-create-form").classList.contains("hidden"),true);
+  assert.equal(element("move-create-button").disabled,true);
+  await vm.runInContext('browseMove("invalid")',ctx);
+  assert.equal(element("move-create-form").classList.contains("hidden"),true);
+});
+test("failed folder creation retains the selected destination and permits retry", async () => {
+  const {ctx,element}=pickerContext([legacy,namedA,namedB]);
+  ctx.FormData=FormData;
+  const fetch=ctx.fetch;
+  ctx.fetch=async (url,options)=>url==="/api/storage/directories" ?
+    {ok:false,status:400,json:async()=>({ok:false,error:"Un élément porte déjà ce nom."})} : fetch(url,options);
+  await vm.runInContext(`(async()=>{toast=()=>{};await loadLocations();state.movePaths=["${anime}/film.mkv"];await browseMove("${films}");})()`,ctx);
+  element("move-folder-name").value="Existant";
+  await vm.runInContext("createMoveFolder()",ctx);
+  assert.equal(element("move-current").textContent,"Films");
+  assert.equal(element("move-create-button").disabled,false);
+  assert.equal(element("move-folder-name").value,"Existant");
+  assert.equal(element("move-choose").disabled,false);
+});

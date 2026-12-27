@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Debrid Magic</title>
-  <link rel="stylesheet" href="/static/style.css?v=0.5.6">
+  <link rel="stylesheet" href="/static/style.css?v=0.5.7">
 </head>
 <body>
 <div class="shell">
@@ -71,6 +71,10 @@
     <div class="folder-toolbar"><button class="secondary" id="move-parent">↑ Parent</button><div id="move-crumbs" class="breadcrumbs"></div></div>
     <div id="move-current" class="folder-current"></div>
     <div id="move-list" class="folder-list"></div>
+    <form id="move-create-form" class="create-folder hidden">
+      <input id="move-folder-name" placeholder="Nouveau dossier" aria-label="Nom du nouveau dossier" required>
+      <button id="move-create-button" type="submit" disabled>＋ Créer ici</button>
+    </form>
     <p id="move-hint" class="muted"></p>
     <div class="modal-footer"><button id="move-cancel" class="secondary">Annuler</button><button id="move-choose" disabled>↪ Déplacer ici</button></div>
   </section>
@@ -87,6 +91,6 @@
   </section>
 </div>
 <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
-<script src="/static/app.js?v=0.5.6" defer></script>
+<script src="/static/app.js?v=0.5.7" defer></script>
 </body>
 </html>

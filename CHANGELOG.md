@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.7
+
+- Création d’un dossier directement dans la fenêtre de déplacement, avec ouverture automatique du nouveau dossier et conservation de la sélection.
+
 ## 0.5.6
 
 - Déplacement groupé de fichiers et dossiers entre stockages locaux nommés, sans écrasement, avec confirmation et suivi en arrière-plan.

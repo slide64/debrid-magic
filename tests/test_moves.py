@@ -65,6 +65,18 @@ class MoveTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((self.dest/"film.mkv").read_bytes(),b"film")
         self.assertFalse((self.data/"Album").exists())
 
+    async def test_create_destination_then_move_in_same_storage(self):
+        (self.data/"film.mkv").write_bytes(b"film")
+        created = await self.client.post("/api/storage/directories", data={"parent":self.a,"name":"Nouveau dossier"})
+        self.assertEqual(created.status_code,200,created.text)
+        dest = created.json()["path"]
+        self.assertEqual(dest,self.a+"/Nouveau dossier")
+        job = await self.move([self.a+"/film.mkv"],dest)
+        self.assertEqual(job["error"],"")
+        self.assertEqual(job["failed"],[])
+        self.assertEqual((self.data/"Nouveau dossier/film.mkv").read_bytes(),b"film")
+        self.assertFalse((self.data/"film.mkv").exists())
+
     async def test_collision_preflights_whole_batch(self):
         (self.data/"a").write_text("a")
         (self.data/"b").write_text("b")

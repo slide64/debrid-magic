@@ -10,7 +10,7 @@ const state = {
   explorerRequest: null, pickerRequest: null, pickerPath: "", pickerValid: false,
   pendingBatch: null, submitting: false, confirmResolve: null,
   selectionAnchor: null, downloadSelection: new Set(), downloadItems: new Map(), downloadBusy: false,
-  movePaths: null, movePath: "", moveValid: false, moveRequest: null, moveJob: null, movePolling: false,
+  movePaths: null, movePath: "", moveValid: false, moveRequest: null, moveFolderReady: false, moveCreating: null, moveJob: null, movePolling: false,
   torrents: new Map(), torrentAt: 0, torrentFilter: "",
   links: [], linkAt: 0, linkSelection: new Set(), linkFilter: "", linkSource: "all", linkWarnings: [],
   dashboard: null, dashboardAt: 0, toastTimer: null,
@@ -1104,13 +1104,24 @@ function selectBrowserRow(box, event, checkbox = false) {
   syncBrowserChecks();
 }
 
+function moveFolderAllowed(path, paths = state.movePaths || []) {
+  return isNamedDestination(path) && !paths.some(source => path === source || path.startsWith(source + "/"));
+}
 function moveDestinationAllowed(path, paths = state.movePaths || []) {
-  return isNamedDestination(path) && !paths.some(source => path === source || path.startsWith(source + "/") || path === parentPath(source));
+  return moveFolderAllowed(path, paths) && !paths.some(source => path === parentPath(source));
+}
+function syncMovePicker() {
+  const creating = !!state.moveRequest && state.moveCreating === state.moveRequest;
+  $("move-create-form").classList.toggle("hidden", !state.moveFolderReady);
+  $("move-folder-name").disabled = !state.moveFolderReady || creating;
+  $("move-create-button").disabled = !state.moveFolderReady || creating;
+  $("move-choose").disabled = !state.moveValid || creating;
 }
 async function openMovePicker() {
   if (state.explorerBusy || !state.explorerSelection.size || state.moveJob?.state === "running") return;
   if (state.explorerSelection.size > 1000) return toast("Sélectionne au maximum 1000 éléments.",true);
   state.movePaths = [...state.explorerSelection];
+  $("move-folder-name").value = "";
   $("move-summary").textContent = plural(state.movePaths.length,"élément à déplacer","éléments à déplacer");
   $("move-modal").classList.remove("hidden"); $("move-modal").setAttribute("aria-hidden","false");
   await browseMove(state.folder);
@@ -1119,8 +1130,8 @@ async function browseMove(path) {
   state.moveRequest?.abort();
   const controller = new AbortController(); state.moveRequest = controller;
   if (!state.movePaths) return;
-  state.movePath = path; state.moveValid = false;
-  $("move-choose").disabled = true;
+  state.movePath = path; state.moveValid = false; state.moveFolderReady = false;
+  syncMovePicker();
   $("move-locations").innerHTML = locationChips(path,"data-move-path");
   $("move-crumbs").innerHTML = breadcrumbs(path,"data-move-path");
   $("move-parent").disabled = parentPath(path) === path;
@@ -1132,8 +1143,9 @@ async function browseMove(path) {
     const data = await api("/api/storage?folders_only=true&path=" + encodeURIComponent(path),{signal:controller.signal});
     if (state.moveRequest !== controller || !state.movePaths) return;
     if (data.path !== path) throw new Error("Destination inaccessible.");
+    state.moveFolderReady = moveFolderAllowed(path);
     state.moveValid = moveDestinationAllowed(path);
-    $("move-choose").disabled = !state.moveValid;
+    syncMovePicker();
     $("move-hint").textContent = state.moveValid ? "Aucun fichier existant ne sera écrasé." : "Choisis un autre dossier de destination.";
     $("move-list").innerHTML = (data.folders || []).map(folder => `<button class="folder-card" data-move-path="${esc(folder.path)}" ${state.movePaths.some(source => folder.path === source || folder.path.startsWith(source+"/")) ? "disabled" : ""}><span>📁</span><strong>${esc(folder.name)}</strong></button>`).join("") || '<div class="empty">Aucun sous-dossier.</div>';
   } catch(error) {
@@ -1141,12 +1153,35 @@ async function browseMove(path) {
     $("move-list").innerHTML = '<div class="empty error">' + esc(error.message) + '</div>';
   }
 }
+async function createMoveFolder() {
+  if (!state.movePaths || !state.moveFolderReady || state.moveCreating === state.moveRequest) return;
+  const path = state.movePath, controller = state.moveRequest, paths = state.movePaths;
+  const name = $("move-folder-name").value.trim();
+  if (!name) return;
+  const body = new FormData(); body.append("parent", path); body.append("name", name);
+  state.moveCreating = controller;
+  syncMovePicker();
+  try {
+    const data = await api("/api/storage/directories", {method:"POST", body});
+    if (state.movePaths !== paths || state.moveRequest !== controller) return;
+    if (data.path !== path + "/" + name || !moveFolderAllowed(data.path)) throw new Error("Dossier créé, mais destination inaccessible.");
+    $("move-folder-name").value = "";
+    await browseMove(data.path);
+    toast("Dossier créé");
+  } catch(error) {
+    if (state.movePaths === paths && state.moveRequest === controller) toast(error.message, true);
+  } finally {
+    if (state.moveCreating === controller) state.moveCreating = null;
+    if (state.movePaths === paths && state.moveRequest === controller) syncMovePicker();
+  }
+}
 function closeMovePicker() {
-  state.moveRequest?.abort(); state.movePaths = null;
+  state.moveRequest?.abort(); state.movePaths = null; state.moveFolderReady = false;
+  $("move-folder-name").value = "";
   $("move-modal").classList.add("hidden"); $("move-modal").setAttribute("aria-hidden","true");
 }
 async function submitMove() {
-  if (!state.movePaths || !state.moveValid || state.moveJob?.state === "running") return;
+  if (!state.movePaths || !state.moveValid || state.moveCreating === state.moveRequest || state.moveJob?.state === "running") return;
   const paths = state.movePaths, destination = state.movePath;
   if (!(await askConfirm("Déplacer " + plural(paths.length,"élément") + " ?", paths.slice(0,5).map(visiblePath).join("\n") + (paths.length > 5 ? "\n…" : "") + "\n\nVers : " + visiblePath(destination) + "\nAucun écrasement de fichier."))) return;
   if (state.movePaths !== paths || state.movePath !== destination) return;
@@ -1303,6 +1338,7 @@ $("move-modal").addEventListener("click", event => {
 });
 $("move-close").onclick = $("move-backdrop").onclick = $("move-cancel").onclick = closeMovePicker;
 $("move-parent").onclick = () => browseMove(parentPath(state.movePath));
+$("move-create-form").onsubmit = event => { event.preventDefault(); createMoveFolder(); };
 $("move-choose").onclick = submitMove;
 $("browser-close").onclick = $("browser-backdrop").onclick = closeBrowser;
 $("browser-all").onclick = downloadBrowserAll;

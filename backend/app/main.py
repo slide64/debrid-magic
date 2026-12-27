@@ -29,7 +29,7 @@ async def lifespan(app: FastAPI):
         await aria2.close()
 
 
-app = FastAPI(title="Debrid Magic", version="0.5.6", lifespan=lifespan)
+app = FastAPI(title="Debrid Magic", version="0.5.7", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 for router in (pages, health, dashboard, storage, magnets, links, downloads, locations, browser_downloads):
     app.include_router(router.router)
