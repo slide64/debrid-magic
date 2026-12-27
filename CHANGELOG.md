@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.10
+
+- Suppression individuelle ou groupée des torrents AllDebrid, y compris les torrents non prêts, avec protection des préparations identifiables.
+- Suppression des liens sauvegardés sélectionnés et bouton distinct de purge globale de l’historique, selon les capacités de l’API officielle.
+- Confirmation et actualisation des listes, sans suppression des fichiers locaux.
+
 ## 0.5.9
 
 - Décompression individuelle ou groupée dans l’explorateur : choix du dossier et suivi serveur, archives originales conservées.

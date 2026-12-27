@@ -351,3 +351,66 @@ test("extraction uses distinct endpoint and a compact result message", async () 
   assert.equal(captured.body.destination,films);
   assert.equal(result,"1 archive décompressée");
 });
+test("only whole visible torrent selection can be deleted, including non-ready torrents", () => {
+  const result=evaluate(`(() => {
+    state.route="magnets";state.torrentFilter="visible";
+    state.torrents=new Map([
+      ["1",{info:{id:1,filename:"visible ready",statusCode:4},all:true,selected:new Set()}],
+      ["2",{info:{id:2,filename:"visible failed",statusCode:6},all:true,selected:new Set()}],
+      ["3",{info:{id:3,filename:"visible partial",statusCode:4},all:false,selected:new Set([0]),files:[{source_link:"https://example.com/a",name:"a"}]}],
+      ["4",{info:{id:4,filename:"hidden",statusCode:4},all:true,selected:new Set()}]
+    ]);
+    return JSON.stringify({delete:selectedTorrentDeletes().map(rec=>rec.info.id),download:selectionBatch().torrents,failedHtml:torrentRow(state.torrents.get("2"))});
+  })()`);
+  const data=JSON.parse(result);
+  assert.deepEqual(data.delete,[1,2]);
+  assert.deepEqual(data.download,["1","4"]);
+  assert.match(data.failedHtml,/data-check-torrent="2"\s*>/);
+});
+test("saved deletion never treats history-only links or the history view as bookmarks", () => {
+  const result=evaluate(`(() => {
+    state.route="links";state.linkFilter="";state.linkSource="all";
+    state.links=[{link:"a",sources:["saved"]},{link:"b",sources:["history"]},{link:"c",sources:["saved","history"]}];
+    state.linkSelection=new Set(["a","b","c"]);
+    const all=selectedSavedDeletes().map(link=>link.link);
+    state.linkSource="history";
+    return JSON.stringify({all,history:selectedSavedDeletes()});
+  })()`);
+  assert.deepEqual(JSON.parse(result),{all:["a","c"],history:[]});
+});
+test("remote link deletion calls only the saved links endpoint and preserves the history entry", async () => {
+  const {ctx}=pickerContext([]);
+  let requests=[];
+  ctx.fetch=async (url,options)=>{
+    requests.push({url,body:JSON.parse(options.body)});
+    return {ok:true,json:async()=>({ok:true,deleted:["https://example.com/a"]})};
+  };
+  const result=await vm.runInContext(`(async()=>{
+    state.route="links";state.scope={controller:new AbortController()};state.linkSource="all";
+    state.links=[{link:"https://example.com/a",sources:["saved","history"]},{link:"https://example.com/b",sources:["history"]}];
+    state.linkSelection=new Set(state.links.map(link=>link.link));
+    askConfirm=async()=>true;updateSelection=()=>{};renderLinks=()=>{};toast=()=>{};navigate=()=>{};
+    await deleteRemoteSelection();
+    return JSON.stringify(state.links);
+  })()`,ctx);
+  assert.deepEqual(requests,[{url:"/api/links/delete-batch",body:{links:["https://example.com/a"]}}]);
+  assert.deepEqual(JSON.parse(result),[{link:"https://example.com/a",sources:["history"]},{link:"https://example.com/b",sources:["history"]}]);
+});
+test("history purge requires its own confirmation and preserves saved links", async () => {
+  const {ctx}=pickerContext([]);
+  let requests=[];
+  ctx.fetch=async (url,options)=>{
+    requests.push({url,body:JSON.parse(options.body)});
+    return {ok:true,json:async()=>({ok:true})};
+  };
+  const result=await vm.runInContext(`(async()=>{
+    state.route="links";state.scope={controller:new AbortController()};state.linkSource="history";
+    state.links=[{link:"a",sources:["saved","history"]},{link:"b",sources:["history"]}];
+    state.linkSelection=new Set(["b"]);updateSelection=()=>{};toast=()=>{};navigate=()=>{};
+    askConfirm=async()=>false;await purgeRemoteHistory();
+    askConfirm=async()=>true;await purgeRemoteHistory();
+    return JSON.stringify(state.links);
+  })()`,ctx);
+  assert.deepEqual(requests,[{url:"/api/links/history/purge",body:{confirm_all:true}}]);
+  assert.deepEqual(JSON.parse(result),[{link:"a",sources:["saved"]}]);
+});

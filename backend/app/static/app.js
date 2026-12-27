@@ -8,7 +8,7 @@ const state = {
   locations: [], locationSources: [], browserFiles: [], browserRun: 0, browserSelection: new Set(), browserAnchor: null, browserBusy: false,
   folder: "", explorerNodes: new Map(), explorerRoots: [], explorerSelection: new Set(), explorerBusy: false,
   explorerRequest: null, pickerRequest: null, pickerPath: "", pickerValid: false,
-  pendingBatch: null, submitting: false, confirmResolve: null,
+  pendingBatch: null, submitting: false, deletingRemote: false, confirmResolve: null,
   selectionAnchor: null, downloadSelection: new Set(), downloadItems: new Map(), downloadBusy: false,
   movePaths: null, moveMode: "move", movePath: "", moveValid: false, moveRequest: null, moveFolderReady: false, moveCreating: null, moveJob: null, movePolling: false, moveDismissed: null,
   torrents: new Map(), torrentAt: 0, torrentFilter: "",
@@ -91,6 +91,8 @@ async function dashboard(scope, force) {
 function selectionToolbar(kind, filter) {
   return `<div class="toolbar selection-toolbar">
     <button id="batch-download" disabled>⇩ Télécharger</button>
+    <button class="danger" id="batch-delete" disabled>${kind === "links" ? "Supprimer les sauvegardés" : "Supprimer"}</button>
+    ${kind === "links" ? '<button class="secondary" id="purge-history" disabled>Vider l’historique</button>' : ""}
     <label class="check-label">${checkBox("Tout sélectionner dans la liste", 'id="select-all"')} Tout cocher</label>
     <span id="selection-count" class="selection-count">0 sélection</span>
     <button class="secondary clear-selection" id="clear-selection" disabled>Effacer</button>
@@ -134,10 +136,10 @@ function torrentRow(rec) {
   const status = code === 4 ? "Prêt" : code >= 5 ? (rec.info.status || "Erreur") : (rec.info.status || "En cours");
   return `<article class="torrent-item" data-torrent="${id}" ${torrentMatch(rec) ? "" : "hidden"}>
     <div class="torrent-row">
-      ${checkBox("Sélectionner " + name, `data-check-torrent="${id}" ${ready(rec) ? "" : "disabled"}`)}
+      ${checkBox("Sélectionner " + name, `data-check-torrent="${id}"`)}
       <button class="expand-toggle" data-expand="${id}" aria-label="Afficher les fichiers de ${esc(name)}" aria-expanded="${rec.open}" ${ready(rec) ? "" : "disabled"}>${rec.open ? "⌄" : "›"}</button>
       <span class="item-symbol">⬡</span>
-      <button class="torrent-name grow" data-select-name="${id}" ${ready(rec) ? "" : "disabled"}>${esc(name)}</button>
+      <button class="torrent-name grow" data-select-name="${id}">${esc(name)}</button>
       <span class="item-size">${fmt(rec.info.size)}</span>
       <span class="badge ${code === 4 ? "ready" : code >= 5 ? "failed" : "active"}">${esc(status)}</span>
     </div>
@@ -250,7 +252,7 @@ async function magnets(scope, force) {
       if (!id || id === "undefined") continue;
       const rec = state.torrents.get(id) || {all: false, selected: new Set(), files: null, open: false, error: "", loadingScope: null};
       rec.info = info;
-      if (!ready(rec)) { setTorrent(rec, false); rec.files = null; rec.groups = null; rec.open = false; }
+      if (!ready(rec)) { rec.selected.clear(); rec.files = null; rec.groups = null; rec.open = false; }
       updated.set(id, rec);
     }
     state.torrents = updated; state.torrentAt = Date.now(); renderTorrents(scope);
@@ -269,19 +271,21 @@ function linkMatch(link) {
 }
 function renderLinks() {
   app.innerHTML = selectionToolbar("links", state.linkFilter) +
+    '<p id="history-hint" class="muted hidden">AllDebrid permet uniquement de vider tout l’historique, pas de supprimer une entrée individuelle.</p>' +
     (state.linkWarnings.length ? `<div class="notice">${esc(state.linkWarnings.join(" · "))}</div>` : "") +
     `<div id="link-list" class="selection-list">${state.links.map((link, index) =>
       `<article class="link-row torrent-row" data-link-row="${index}" ${linkMatch(link) ? "" : "hidden"}>
         ${checkBox("Sélectionner " + linkName(link), `data-link-index="${index}"`)}
         <span class="item-symbol">↗</span><div class="grow"><strong>${esc(linkName(link))}</strong><div class="meta">${esc(link.host || "—")} · ${dateTime(link.date)}</div></div>
         <span class="item-size">${link.size ? fmt(link.size) : "—"}</span>
-        <span class="badge ${link.sources.includes("saved") ? "ready" : "active"}">${link.sources.includes("saved") ? "Sauvegardé" : "Historique"}</span>
+        <span class="badge ${link.sources.includes("saved") ? "ready" : "active"}">${link.sources.includes("saved") ? (link.sources.includes("history") ? "Sauvegardé · Historique" : "Sauvegardé") : "Historique"}</span>
       </article>`).join("")}</div><div id="list-empty" class="empty hidden">Aucun lien. Les liens sauvegardés et l’historique activé sur AllDebrid apparaîtront ici.</div>`;
   applyLinkFilter(); syncLinkChecks();
 }
 function applyLinkFilter() {
   app.querySelectorAll("[data-link-row]").forEach(row => row.hidden = !linkMatch(state.links[Number(row.dataset.linkRow)]));
   app.querySelectorAll("[data-source]").forEach(button => button.classList.toggle("active", button.dataset.source === state.linkSource));
+  if ($("history-hint")) $("history-hint").classList.toggle("hidden", state.linkSource !== "history");
   $("list-empty").classList.toggle("hidden", state.links.some(linkMatch));
   updateSelection();
 }
@@ -323,19 +327,106 @@ function selectionBatch() {
   }
   return {kind: "magnets", items, torrents, summary: [fullCount ? plural(fullCount, "torrent entier", "torrents entiers") : "", items.length ? plural(items.length, "fichier") : ""].filter(Boolean).join(" + ") || "0 fichier"};
 }
+function selectedTorrentDeletes() {
+  // A partial file selection must never delete its entire parent torrent.
+  return [...state.torrents.values()].filter(rec => rec.all && torrentMatch(rec));
+}
+function selectedSavedDeletes() {
+  // In the History tab, "delete saved links" must not affect saved bookmarks.
+  if (state.linkSource === "history") return [];
+  return state.links.filter(link => state.linkSelection.has(link.link) &&
+    link.sources.includes("saved") && linkMatch(link));
+}
 function updateSelection() {
   if (!$("batch-download") || !["magnets", "links"].includes(state.route)) return;
   const batch = selectionBatch(), count = batch.items.length + batch.torrents.length;
-  $("selection-count").textContent = count ? batch.summary : "0 sélection";
-  $("batch-download").disabled = !count || state.submitting;
-  $("clear-selection").disabled = !count;
+  const torrents = state.route === "magnets";
+  const notReady = torrents ? [...state.torrents.values()].filter(rec => rec.all && !ready(rec)).length : 0;
+  const deleteCount = torrents ? selectedTorrentDeletes().length : selectedSavedDeletes().length;
+  $("selection-count").textContent = [count ? batch.summary : "",notReady ? plural(notReady,"torrent non prêt","torrents non prêts") : ""].filter(Boolean).join(" + ") || "0 sélection";
+  $("batch-download").disabled = !count || state.submitting || state.deletingRemote;
+  $("clear-selection").disabled = !count && !notReady;
+  if ($("batch-delete")) {
+    $("batch-delete").disabled = !deleteCount || state.submitting || state.deletingRemote;
+    $("batch-delete").title = torrents ? "Supprimer les torrents entiers sélectionnés et visibles sur AllDebrid" : "Supprimer uniquement les liens sauvegardés sélectionnés et visibles";
+    $("batch-delete").textContent = state.deletingRemote ? "Suppression…" : torrents ? "Supprimer" : "Supprimer les sauvegardés";
+  }
+  if ($("purge-history")) $("purge-history").disabled = state.deletingRemote || state.submitting || !state.links.some(link=>link.sources.includes("history"));
   const selectAll = $("select-all");
-  const visible = state.route === "magnets" ? [...state.torrents.values()].filter(rec => ready(rec) && torrentMatch(rec)) : state.links.filter(linkMatch);
-  const checked = state.route === "magnets" ? visible.filter(rec => rec.all).length : visible.filter(link => state.linkSelection.has(link.link)).length;
-  const partial = state.route === "magnets" && visible.some(rec => !rec.all && torrentSelected(rec));
+  const visible = torrents ? [...state.torrents.values()].filter(torrentMatch) : state.links.filter(linkMatch);
+  const checked = torrents ? visible.filter(rec => rec.all).length : visible.filter(link => state.linkSelection.has(link.link)).length;
+  const partial = torrents && visible.some(rec => !rec.all && torrentSelected(rec));
   selectAll.checked = visible.length > 0 && checked === visible.length;
   selectAll.indeterminate = partial || (checked > 0 && checked < visible.length);
   selectAll.disabled = !visible.length;
+}
+async function deleteRemoteSelection() {
+  if (state.deletingRemote || state.submitting || !["magnets","links"].includes(state.route)) return;
+  const scope = state.scope, kind = state.route, isTorrent = kind === "magnets";
+  const selected = isTorrent ? selectedTorrentDeletes() : selectedSavedDeletes();
+  if (!selected.length) return;
+  const names = selected.map(item => isTorrent ? item.info.filename || "Torrent" : linkName(item));
+  const count = selected.length;
+  const wording = isTorrent ? "Les torrents seront retirés d’AllDebrid. Termine leurs téléchargements avant suppression : des liens encore utilisés pourraient devenir indisponibles." : "Seuls les liens sauvegardés seront supprimés. Les entrées encore présentes dans l’historique restent visibles.";
+  if (!(await askConfirm("Supprimer " + plural(count,isTorrent ? "torrent" : "lien sauvegardé",isTorrent ? "torrents" : "liens sauvegardés") + " ?", names.slice(0,5).join("\n") + (count > 5 ? "\n… et " + (count-5) + " autres" : "") + "\n\n" + wording + "\nLes fichiers déjà téléchargés ne seront pas supprimés."))) return;
+  if (!alive(scope) || state.deletingRemote) return;
+  state.deletingRemote = true; updateSelection();
+  const ids = selected.map(item => isTorrent ? String(item.info.id) : item.link);
+  const chunkSize = isTorrent ? 20 : 100;
+  let success = 0, failed = 0, error = "";
+  try {
+    for (let offset=0;offset<ids.length;offset+=chunkSize) {
+      const current = ids.slice(offset,offset+chunkSize);
+      try {
+        const data = await jsonPost(isTorrent ? "/api/magnets/delete-batch" : "/api/links/delete-batch",isTorrent ? {ids:current} : {links:current});
+        const deleted = new Set(data.deleted || []);
+        success += deleted.size;
+        failed += current.length - deleted.size;
+        if (data.failed?.length && !error) error = data.failed[0].error;
+        if (isTorrent) {
+          for (const id of deleted) state.torrents.delete(id);
+          state.torrentAt = 0; state.dashboardAt = 0;
+        } else {
+          state.links = state.links.map(link => deleted.has(link.link) ? {...link,sources:link.sources.filter(source=>source!=="saved")} : link).filter(link=>link.sources.length);
+          for (const link of deleted) state.linkSelection.delete(link);
+          state.linkAt = 0;
+        }
+        // Keep the live list in sync without losing failed selections.
+        if (state.route === kind && state.scope === scope) isTorrent ? renderTorrents(scope) : renderLinks();
+        if (data.interrupted) { failed += ids.length-offset-current.length; break; }
+      } catch(err) {
+        failed += ids.length-offset;
+        error = err.message;
+        break;
+      }
+    }
+    toast(plural(success,isTorrent ? "torrent supprimé" : "lien sauvegardé supprimé",isTorrent ? "torrents supprimés" : "liens sauvegardés supprimés") + (failed ? " · " + plural(failed,"échec") + (error ? " : "+error.slice(0,180) : "") : ""),!!failed);
+  } finally {
+    state.deletingRemote = false;
+    // Force a fresh provider listing (including when a network response was lost).
+    if (isTorrent) { state.torrentAt = 0; state.dashboardAt = 0; }
+    else state.linkAt = 0;
+    if (state.route === kind) navigate(kind,true);
+    else updateSelection();
+  }
+}
+async function purgeRemoteHistory() {
+  if (state.deletingRemote || state.submitting || state.route !== "links") return;
+  const scope = state.scope;
+  if (!(await askConfirm("Vider tout l’historique AllDebrid ?", "Tous les liens de l’historique seront effacés, même ceux qui ne sont pas sélectionnés ou affichés. Les liens sauvegardés et les fichiers téléchargés sont conservés."))) return;
+  if (!alive(scope) || state.deletingRemote) return;
+  state.deletingRemote = true; updateSelection();
+  try {
+    await jsonPost("/api/links/history/purge",{confirm_all:true});
+    state.links = state.links.map(link=>({...link,sources:link.sources.filter(source=>source!=="history")})).filter(link=>link.sources.length);
+    state.linkSelection = new Set([...state.linkSelection].filter(url=>state.links.some(link=>link.link===url)));
+    toast("Historique AllDebrid vidé");
+  } catch(error) { toast(error.message,true); }
+  finally {
+    state.deletingRemote = false; state.linkAt = 0;
+    if (state.route === "links") navigate("links",true);
+    else updateSelection();
+  }
 }
 function clearSelection(kind = state.route) {
   state.selectionAnchor = null;
@@ -1267,6 +1358,8 @@ app.addEventListener("click", event => {
     if (button.hasAttribute("data-local-folder")) { $("location-path").value = button.dataset.localFolder; return browseLocal(); }
     if (button.dataset.locationOpen || button.dataset.locationRename || button.dataset.locationRemove) return locationAction(button);
     if (button.id === "batch-download") return openFolder(selectionBatch());
+    if (button.id === "batch-delete") return deleteRemoteSelection();
+    if (button.id === "purge-history") return purgeRemoteHistory();
     if (button.id === "clear-selection") return clearSelection();
     if (button.dataset.expand) return toggleTorrent(button.dataset.expand);
     if (button.dataset.retryFiles) { const rec = state.torrents.get(button.dataset.retryFiles); rec.error = ""; return loadTorrentFiles(rec, state.scope); }
@@ -1320,7 +1413,7 @@ app.addEventListener("change", event => {
     return syncExplorerChecks();
   }
   if (box.id === "select-all") {
-    if (state.route === "magnets") for (const rec of state.torrents.values()) { if (ready(rec) && torrentMatch(rec)) { setTorrent(rec, box.checked); syncTorrentChecks(rec); } }
+    if (state.route === "magnets") for (const rec of state.torrents.values()) { if (torrentMatch(rec)) { setTorrent(rec, box.checked); syncTorrentChecks(rec); } }
     else { for (const link of state.links.filter(linkMatch)) box.checked ? state.linkSelection.add(link.link) : state.linkSelection.delete(link.link); syncLinkChecks(); }
   } else if (box.hasAttribute("data-check-torrent")) {
     const rec = state.torrents.get(box.dataset.checkTorrent); setTorrent(rec, box.checked); syncTorrentChecks(rec);

@@ -100,6 +100,89 @@ class BatchTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(result["links"]), 1)
         self.assertEqual(len(result["warnings"]), 1)
 
+    async def test_delete_magnets_deduplicates_and_refuses_queued_torrent(self):
+        jobs.enqueue_batch("destination",[],["12"])
+        with patch.object(magnets.alldebrid,"delete_magnet",AsyncMock()) as delete:
+            response = await self.api("POST","/api/magnets/delete-batch",json={"ids":["12","13","13"]})
+        self.assertEqual(response.status_code,200)
+        result = response.json()
+        self.assertEqual(result["deleted"],["13"])
+        self.assertEqual(result["failed"][0]["id"],"12")
+        self.assertIn("préparation",result["failed"][0]["error"])
+        delete.assert_awaited_once_with("13")
+        self.assertEqual(len(jobs.list_queue()),1)
+
+    async def test_delete_magnets_blocks_queued_files_of_selected_torrent(self):
+        jobs.enqueue_batch("destination",[{"source_link":"https://example.com/a","filename":"a.txt"}],[])
+        with patch.object(magnets.alldebrid,"magnets",AsyncMock(return_value=[{"id":12,"statusCode":4},{"id":13,"statusCode":6}])), patch.object(magnets.alldebrid,"magnet_files",AsyncMock(return_value=[{"n":"a.txt","l":"https://example.com/a","s":100}])), patch.object(magnets.alldebrid,"delete_magnet",AsyncMock()) as delete:
+            response = await self.api("POST","/api/magnets/delete-batch",json={"ids":["12","13"]})
+        self.assertEqual(response.json()["deleted"],["13"])
+        self.assertEqual(response.json()["failed"][0]["id"],"12")
+        delete.assert_awaited_once_with("13")
+
+    async def test_delete_magnets_invalid_id_never_reaches_provider(self):
+        with patch.object(magnets.alldebrid,"delete_magnet",AsyncMock()) as delete:
+            response=await self.api("POST","/api/magnets/delete-batch",json={"ids":["12","invalid"]})
+        self.assertEqual(response.status_code,400)
+        delete.assert_not_awaited()
+
+    async def test_delete_magnets_stops_batch_on_upstream_unavailable(self):
+        from app.providers.alldebrid import AllDebridUnavailable
+        with patch.object(magnets.alldebrid,"delete_magnet",AsyncMock(side_effect=[None,AllDebridUnavailable("indisponible")])) as delete:
+            response=await self.api("POST","/api/magnets/delete-batch",json={"ids":["12","13","14"]})
+        result=response.json()
+        self.assertEqual(result["deleted"],["12"])
+        self.assertTrue(result["interrupted"])
+        self.assertEqual([x["id"] for x in result["failed"]],["13","14"])
+        self.assertEqual(delete.await_count,2)
+
+    async def test_delete_saved_links_deduplicates_and_never_purges_history(self):
+        url="https://example.com/a"
+        with patch.object(links.alldebrid,"delete_saved_links",AsyncMock()) as delete, patch.object(links.alldebrid,"purge_history",AsyncMock()) as purge:
+            res=await self.api("POST","/api/links/delete-batch",json={"links":[url,url]})
+            self.assertEqual(res.json()["deleted"],[url])
+            delete.assert_awaited_once_with([url])
+            purge.assert_not_awaited()
+
+    async def test_empty_saved_deletion_refused_and_history_requires_explicit_confirmation(self):
+        with patch.object(links.alldebrid,"delete_saved_links",AsyncMock()) as delete, patch.object(links.alldebrid,"purge_history",AsyncMock()) as purge:
+            for body in ({"links":[]},{"links":[""]},{"links":["  "]}):
+                res=await self.api("POST","/api/links/delete-batch",json=body)
+                self.assertGreaterEqual(res.status_code,400)
+            delete.assert_not_awaited()
+            for body in ({},{"confirm_all":False}):
+                res=await self.api("POST","/api/links/history/purge",json=body)
+                self.assertGreaterEqual(res.status_code,400)
+            purge.assert_not_awaited()
+            res=await self.api("POST","/api/links/history/purge",json={"confirm_all":True})
+            self.assertEqual(res.status_code,200)
+            purge.assert_awaited_once()
+
+    async def test_provider_delete_methods_use_exact_documented_form_parameters(self):
+        from urllib.parse import parse_qs
+        calls=[]
+        async def handler(request):
+            calls.append((request.method,request.url.path,parse_qs(request.content.decode())))
+            return httpx.Response(200,json={"status":"success","data":{"message":"deleted"}})
+        provider=AllDebridProvider()
+        provider._client=httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        self.addAsyncCleanup(provider.close)
+        provider._magnet_cache=[{"id":42}]
+        provider._magnet_until=10**12
+        with patch.object(provider,"_headers",return_value={"Authorization":"Bearer test"}):
+            await provider.delete_magnet("42")
+            await provider.delete_saved_links(["https://example.com/a","https://example.com/b"])
+            await provider.purge_history()
+            with self.assertRaises(AppError):
+                await provider.delete_saved_links([])
+        self.assertEqual(calls,[
+            ("POST","/v4/magnet/delete",{"id":["42"]}),
+            ("POST","/v4/user/links/delete",{"links[]":["https://example.com/a","https://example.com/b"]}),
+            ("POST","/v4/user/history/delete",{}),
+        ])
+        self.assertIsNone(provider._magnet_cache)
+        self.assertEqual(provider._magnet_until,0)
+
     async def test_folder_listing_and_delete_confirmation(self):
         folder = self.root / "destination"
         (folder / "test.txt").write_text("ok")
