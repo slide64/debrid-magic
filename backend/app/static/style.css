@@ -47,8 +47,7 @@
 .explorer-row{
   min-height:55px;
   border-bottom:1px solid var(--border);
-  cursor:default;
-  user-select:none
+  cursor:default
 }
 .explorer-row:last-child{
   border-bottom:0
@@ -66,9 +65,9 @@
   gap:11px
 }
 .entry-name strong{
-  overflow:hidden;
-  text-overflow:ellipsis;
-  white-space:nowrap
+  min-width:0;
+  white-space:normal;
+  overflow-wrap:anywhere
 }
 .entry-icon{
   width:32px;
@@ -223,7 +222,7 @@ button.success:hover:not(:disabled) { background:#166534; }
 .explorer-node .explorer-row{border-bottom:1px solid var(--border)}
 .explorer-children{margin-left:20px;padding-left:9px;border-left:1px solid var(--border)}
 .explorer-indent{width:30px;flex:0 0 30px}
-.explorer-name{padding:5px 0;background:none;color:var(--text);font:inherit;font-weight:650;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.explorer-name{padding:5px 0;background:none;color:var(--text);font:inherit;font-weight:650;text-align:left;white-space:normal;overflow-wrap:anywhere;min-width:0}
 .explorer-name:hover{background:none;color:var(--blue)}
 .entry-size,.entry-modified{color:var(--muted);font-size:13px}
 .explorer-row .entry-name{gap:9px}
@@ -242,16 +241,19 @@ button.success:hover:not(:disabled) { background:#166534; }
 }
 
 /* Click, Ctrl+click and Shift+click share the checkbox selection model. */
-.torrent-row,.tree-file,.file-folder summary,.explorer-row,.download-card{cursor:default;user-select:none}
-/* Torrent names remain native, selectable text inside a selectable row. */
-.torrent-row .torrent-name{cursor:text;-webkit-user-select:text;user-select:text}
+.torrent-row,.tree-file,.file-folder summary,.explorer-row,.download-card{cursor:default}
+/* Data is native text; the row still responds to click/Ctrl/Maj shortcuts. */
+.torrent-name,.copy-text{cursor:text;-webkit-user-select:text;user-select:text}
+button.copy-label{-webkit-user-select:text;user-select:text}
+.explorer-open{padding:0;background:transparent;color:inherit;line-height:1.4;border:1px solid transparent;border-radius:6px}
+.explorer-open:hover{background:var(--panel2);border-color:var(--border)}
 .row-selected,.explorer-row.selected{background:rgba(22,92,170,.10)}
 :root[data-theme="dark"] .row-selected,:root[data-theme="dark"] .explorer-row.selected{background:rgba(96,165,250,.16)}
 .download-card.row-selected{border-color:var(--blue)}
 .move-progress{margin:12px clamp(18px,4vw,48px) 0}
 #explorer-move-status{overflow-wrap:anywhere;max-width:100%}
 @media(max-width:760px){.download-card .select-check{align-self:flex-start}}
-.browser-file{user-select:none;cursor:default}
+.browser-file{cursor:default}
 .browser-download{padding:9px 13px;border-radius:9px;color:var(--blue);text-decoration:none;font-size:20px;font-weight:700}
 .browser-download:hover{background:var(--panel2)}
 

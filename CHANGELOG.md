@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.14
+
+- Sélection et copie des noms, chemins, tailles, dates et autres informations dans les listes et fenêtres de Debrid Magic, avec conservation du clic/Ctrl/Maj.
+- Dans l’explorateur, l’icône du dossier permet de l’ouvrir et son nom reste du texte sélectionnable. La progression aria2 n’interrompt plus une sélection de texte en cours.
+
 ## 0.5.13
 
 - Noms des torrents sélectionnables et copiables en texte, sans perdre la sélection des lignes par clic, Ctrl ou Maj. La flèche reste le contrôle d’ouverture des fichiers.

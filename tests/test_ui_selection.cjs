@@ -531,7 +531,8 @@ test("torrent title is selectable native text, not an interactive button",()=>{
   assert.match(html,/data-expand="5"/);
   assert.doesNotMatch(html,/data-select-name/);
   const css=fs.readFileSync(path.join(__dirname,"../backend/app/static/style.css"),"utf8");
-  assert.match(css,/\.torrent-row \.torrent-name\{[^}]*user-select:text/);
+  assert.match(css,/\.torrent-name,\.copy-text\{[^}]*user-select:text/);
+  assert.doesNotMatch(css,/user-select\s*:\s*none/);
 });
 
 test("dragging or double-clicking torrent text preserves native selection; row selection still works",()=>{
@@ -539,10 +540,10 @@ test("dragging or double-clicking torrent text preserves native selection; row s
   const data=JSON.parse(vm.runInContext(`(()=>{
     const box={dataset:{checkTorrent:"5"}};
     const name={};
-    const row={querySelector:s=>s===".torrent-name"?name:box};
-    const target={matches:()=>false,closest:s=>s===".torrent-name"?name:s.includes(".torrent-row")?row:null};
+    const row={matches:()=>false,querySelector:()=>box};
+    const target={matches:()=>false,closest:s=>s===copyTextSelector?name:s.includes(".torrent-row")?row:null};
     const calls=[];let prevented=0,cleared=0,hasText=true;
-    document.getSelection=()=>({isCollapsed:!hasText,containsNode:n=>n===name,removeAllRanges:()=>{cleared++;hasText=false;}});
+    document.getSelection=()=>({isCollapsed:!hasText,containsNode:n=>n===row,removeAllRanges:()=>{cleared++;hasText=false;}});
     selectRow=(box,opts)=>calls.push({shift:!!opts.shift,ctrl:!!opts.ctrl});
     const click=opts=>handleRowClick({target,detail:1,preventDefault:()=>{prevented++;},...opts});
     click({}); // drag left a range
@@ -559,4 +560,109 @@ test("dragging or double-clicking torrent text preserves native selection; row s
   assert.deepEqual(data.calls,[{shift:false,ctrl:false},{shift:false,ctrl:true},{shift:true,ctrl:false}]);
   assert.equal(data.prevented,2);
   assert.equal(data.cleared,1);
+});
+
+test("explorer names, torrent children and download data are native copyable text",()=>{
+  const ex=evaluate(`explorerRows([{path:"@root/Film",name:"Film",type:"directory"},{path:"@root/file",name:"video.mkv",type:"file",size:9}])`);
+  assert.match(ex,/<span class="explorer-name copy-text" title="Film">Film<\/span>/);
+  assert.match(ex,/data-explorer-open="@root\/Film"/);
+  assert.match(ex,/data-explorer-expand="@root\/Film"/);
+  assert.match(ex,/<strong class="copy-text" title="video.mkv">video.mkv<\/strong>/);
+  const tree=evaluate(`torrentFilesHtml({info:{id:5},files:[{name:"video.mkv",relative_dir:"Film",size:9}]})`);
+  assert.match(tree,/<strong class="copy-text">Film<\/strong>/);
+  assert.match(tree,/<span class="grow copy-text">video.mkv<\/span>/);
+  const download=evaluate(`downloadHtml({gid:"x",files:[{path:"/Film/video.mkv"}],status:"active"})`);
+  assert.match(download,/<div class="grow copy-text"><strong>video.mkv<\/strong>/);
+});
+
+test("text drag in every list does not change selected rows or toggle a torrent folder",()=>{
+  const {ctx}=pickerContext([]);
+  const data=JSON.parse(vm.runInContext(`(()=>{
+    const results=[];
+    for (const kind of [".torrent-row",".tree-file","summary",".explorer-row",".download-card"]) {
+      const row={matches:s=>s===kind,querySelector:()=>({dataset:{}})};
+      const target={matches:()=>false,closest:s=>s===copyTextSelector?{}:s.startsWith(".explorer-row,")?row:null};
+      let changed=0,prevented=0;
+      document.getSelection=()=>({isCollapsed:false,containsNode:n=>n===row});
+      selectRow=()=>changed++;
+      const consumed=handleRowClick({target,detail:1,preventDefault:()=>prevented++});
+      results.push({kind,changed,prevented,consumed});
+    }
+    return JSON.stringify(results);
+  })()`,ctx));
+  assert.equal(data.length,5);
+  for(const entry of data) {
+    assert.equal(entry.changed,0);
+    assert.equal(entry.consumed,true);
+    assert.equal(entry.prevented,entry.kind==="summary"?1:0);
+  }
+});
+
+test("browser download modal text dragging does not modify its selection",()=>{
+  const {ctx}=pickerContext([]);
+  ctx.setTimeout=()=>{};
+  const result=JSON.parse(vm.runInContext(`(()=>{
+    const box={dataset:{browserCheck:"0"}};
+    const row={querySelector:()=>box};
+    const target={closest:s=>s==="[data-browser-row]"?row:s===copyTextSelector?{}:null};
+    let hasText=true,updates=0,prevented=0,cleared=0;
+    document.getSelection=()=>({isCollapsed:!hasText,containsNode:n=>n===row,removeAllRanges:()=>{cleared++;hasText=false;}});
+    selectBrowserRow=()=>updates++;
+    const click=opts=>handleBrowserRowClick({target,detail:1,preventDefault:()=>prevented++,...opts});
+    click({});
+    const afterDrag=updates;
+    hasText=false;click({}); // regular click
+    hasText=true;click({shiftKey:true});
+    return JSON.stringify({afterDrag,updates,prevented,cleared});
+  })()`,ctx));
+  assert.deepEqual(result,{afterDrag:0,updates:2,prevented:1,cleared:1});
+});
+
+test("double clicking copyable folder name does not open it, but double clicking outside text does",()=>{
+  const {ctx}=pickerContext([]);
+  const result=JSON.parse(vm.runInContext(`(()=>{
+    const row={dataset:{selectOpen:"/folder"}};
+    let copy=true,opened=[];
+    const target={closest:s=>s.includes(copyTextSelector)&&copy?{}:s==="[data-select-open]"?row:null};
+    storageView=path=>opened.push(path);
+    handleRowDoubleClick({target});const afterName=opened.length;
+    copy=false;
+    handleRowDoubleClick({target});
+    return JSON.stringify({afterName,opened});
+  })()`,ctx));
+  assert.deepEqual(result,{afterName:0,opened:["/folder"]});
+});
+
+test("copyable navigation labels ignore a drag but accept a later click",()=>{
+  const {ctx}=pickerContext([]);
+  const result=JSON.parse(vm.runInContext(`(()=>{
+    const button={classList:{contains:s=>s==="copy-label"}};
+    let hasText=true,prevented=0;
+    document.getSelection=()=>({isCollapsed:!hasText,containsNode:n=>n===button});
+    const event={preventDefault:()=>prevented++};
+    const drag=copyLabelGesture(event,button);
+    hasText=false;
+    const click=copyLabelGesture(event,button);
+    return JSON.stringify({drag,click,prevented});
+  })()`,ctx));
+  assert.deepEqual(result,{drag:true,click:false,prevented:1});
+});
+
+test("aria2 refresh leaves selected download text alone and updates it after deselection",()=>{
+  const {ctx,element}=pickerContext([]);
+  const card={dataset:{key:"d1"},_lastHtml:"old",innerHTML:"old"};
+  element("download-list").children=[card];
+  ctx.card=card;
+  const result=JSON.parse(vm.runInContext(`(()=>{
+    let hasText=true;
+    document.getSelection=()=>({isCollapsed:!hasText,containsNode:n=>n===card});
+    syncDownloadChecks=()=>{};
+    const data={downloads:[{gid:"1",status:"active",totalLength:100,completedLength:50,files:[{path:"/file.txt"}]}]};
+    reconcileDownloads(data);const during=card.innerHTML;
+    hasText=false;reconcileDownloads(data);
+    return JSON.stringify({during,after:card.innerHTML});
+  })()`,ctx));
+  assert.equal(result.during,"old");
+  assert.match(result.after,/file\.txt/);
+  assert.match(result.after,/50%/);
 });

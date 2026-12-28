@@ -138,8 +138,8 @@ function torrentRow(rec) {
       <button class="expand-toggle" data-expand="${id}" aria-label="Afficher les fichiers de ${esc(name)}" aria-expanded="${rec.open}" ${ready(rec) ? "" : "disabled"}>${rec.open ? "⌄" : "›"}</button>
       <span class="item-symbol">⬡</span>
       <span class="torrent-name grow">${esc(name)}</span>
-      <span class="item-size">${fmt(rec.info.size)}</span>
-      <span class="badge ${code === 4 ? "ready" : code >= 5 ? "failed" : "active"}">${esc(status)}</span>
+      <span class="item-size copy-text">${fmt(rec.info.size)}</span>
+      <span class="badge copy-text ${code === 4 ? "ready" : code >= 5 ? "failed" : "active"}">${esc(status)}</span>
     </div>
     <div class="torrent-files ${rec.open ? "" : "hidden"}" data-files-panel="${id}">${rec.open ? torrentFilesHtml(rec) : ""}</div>
   </article>`;
@@ -166,11 +166,11 @@ function torrentFilesHtml(rec) {
   function walk(node) {
     return [...node.dirs.values()].map(folder => `<details class="file-folder" open>
       <summary><span class="tree-chevron"></span>${checkBox("Sélectionner le dossier " + folder.name, `data-folder-select="${esc(folder.path)}" data-owner="${id}"`)}
-      <span class="tree-icon">📁</span><strong>${esc(folder.name)}</strong></summary>
+      <span class="tree-icon">📁</span><strong class="copy-text">${esc(folder.name)}</strong></summary>
       <div class="tree-children">${walk(folder)}</div></details>`).join("") +
       node.files.map(({file, index}) => `<div class="tree-file">
         ${checkBox("Sélectionner " + file.name, `data-file-select="${index}" data-owner="${id}"`)}
-        <span class="tree-icon">▤</span><span class="grow">${esc(file.name)}</span><span class="item-size">${fmt(file.size)}</span>
+        <span class="tree-icon">▤</span><span class="grow copy-text">${esc(file.name)}</span><span class="item-size copy-text">${fmt(file.size)}</span>
       </div>`).join("");
   }
   return `<div class="file-tree">${walk(treeFor(rec.files))}</div>`;
@@ -270,8 +270,8 @@ function renderLinks() {
     `<div id="link-list" class="selection-list">${state.links.map((link, index) =>
       `<article class="link-row torrent-row" data-link-row="${index}" ${linkMatch(link) ? "" : "hidden"}>
         ${checkBox("Sélectionner " + linkName(link), `data-link-index="${index}"`)}
-        <span class="item-symbol">↗</span><div class="grow"><strong>${esc(linkName(link))}</strong><div class="meta">${esc(link.host || "—")} · ${dateTime(link.date)}</div></div>
-        <span class="item-size">${link.size ? fmt(link.size) : "—"}</span>
+        <span class="item-symbol">↗</span><div class="grow copy-text"><strong>${esc(linkName(link))}</strong><div class="meta">${esc(link.host || "—")} · ${dateTime(link.date)}</div></div>
+        <span class="item-size copy-text">${link.size ? fmt(link.size) : "—"}</span>
       </article>`).join("")}</div><div id="list-empty" class="empty hidden">Aucun lien sauvegardé trouvé.</div>`;
   applyLinkFilter(); syncLinkChecks();
 }
@@ -443,7 +443,7 @@ async function loadLocations(options = {}) {
 }
 function locationChips(path, attr) {
   const current = pathLocation(path);
-  return namedLocations().map(loc => `<button class="secondary location-chip ${loc.id === current?.id ? "chosen" : ""}" ${attr}="${esc(loc.virtual_path)}" title="${esc(loc.available ? loc.kind.toUpperCase() : "Indisponible")}" ${loc.available ? "" : "disabled"}>${loc.kind === "local" ? "▣" : "▤"} ${esc(loc.label)}${loc.available ? "" : " · Hors ligne"}</button>`).join("");
+  return namedLocations().map(loc => `<button class="secondary location-chip copy-label ${loc.id === current?.id ? "chosen" : ""}" ${attr}="${esc(loc.virtual_path)}" title="${esc(loc.available ? loc.kind.toUpperCase() : "Indisponible")}" ${loc.available ? "" : "disabled"}>${loc.kind === "local" ? "▣" : "▤"} <span class="copy-text">${esc(loc.label)}${loc.available ? "" : " · Hors ligne"}</span></button>`).join("");
 }
 function breadcrumbs(path, attr) {
   const loc = pathLocation(path);
@@ -451,10 +451,10 @@ function breadcrumbs(path, attr) {
   const root = loc.virtual_path;
   let accumulated = root;
   const tail = root ? path.slice(root.length) : path;
-  return `<button class="crumb" ${attr}="${esc(root)}">${esc(loc.label)}</button>` +
+  return `<button class="crumb copy-label" ${attr}="${esc(root)}"><span class="copy-text">${esc(loc.label)}</span></button>` +
     tail.split("/").filter(Boolean).map(part => {
       accumulated = accumulated ? accumulated + "/" + part : part;
-      return `<span>›</span><button class="crumb" ${attr}="${esc(accumulated)}">${esc(part)}</button>`;
+      return `<span>›</span><button class="crumb copy-label" ${attr}="${esc(accumulated)}"><span class="copy-text">${esc(part)}</span></button>`;
     }).join("");
 }
 function resetPicker(path = null) {
@@ -492,7 +492,7 @@ async function openFolder(batch) {
   api("/api/storage/recent?named_only=true").then(data => {
     if (state.pendingBatch !== pending) return;
     const recent = (data.recent || []).filter(isNamedDestination);
-    $("recent-list").innerHTML = recent.map(path => `<button class="recent-chip" data-picker-path="${esc(path)}">◷ ${esc(visiblePath(path))}</button>`).join("");
+    $("recent-list").innerHTML = recent.map(path => `<button class="recent-chip copy-label" data-picker-path="${esc(path)}">◷ <span class="copy-text">${esc(visiblePath(path))}</span></button>`).join("");
     $("recent-destinations").classList.toggle("hidden", !recent.length);
   }).catch(() => {});
   await browse(destination, true);
@@ -517,7 +517,7 @@ async function browse(path = null, fallback = false) {
     $("folder-parent").disabled = parentPath(data.path) === data.path;
     $("folder-choose").disabled = state.submitting;
     $("folder-create-form").classList.remove("hidden");
-    $("folder-list").innerHTML = (data.folders || []).map(folder => `<button class="folder-card" data-picker-path="${esc(folder.path)}"><span>📁</span><strong>${esc(folder.name)}</strong></button>`).join("") || '<div class="empty">Aucun sous-dossier.</div>';
+    $("folder-list").innerHTML = (data.folders || []).map(folder => `<button class="folder-card copy-label" data-picker-path="${esc(folder.path)}"><span>📁</span><strong class="copy-text">${esc(folder.name)}</strong></button>`).join("") || '<div class="empty">Aucun sous-dossier.</div>';
   } catch (error) {
     if (abortError(error) || !state.pendingBatch || state.pickerRequest !== controller) return;
     const root = pathLocation(path)?.virtual_path;
@@ -558,7 +558,7 @@ async function submitBrowser() {
     state.browserFiles = data.files || [];
     state.browserSelection = new Set(state.browserFiles.map((_,i)=>i)); state.browserAnchor = null; state.browserBusy = false; state.browserMode = "";
     $("browser-progress").classList.add("hidden"); $("browser-progress-text").textContent = "";
-    $("browser-files").innerHTML = state.browserFiles.map((f,i) => `<div class="browser-file" data-browser-row="${i}">${checkBox("Sélectionner " + f.name,'data-browser-check="' + i + '"')}<span class="grow"><strong>${esc(f.name)}</strong>${f.path ? `<small>${esc(f.path)}</small>` : ""}</span><a class="browser-download" href="${esc(f.url)}" download aria-label="Télécharger ${esc(f.name)}" title="Télécharger ce fichier">⇩</a></div>`).join("");
+    $("browser-files").innerHTML = state.browserFiles.map((f,i) => `<div class="browser-file" data-browser-row="${i}">${checkBox("Sélectionner " + f.name,'data-browser-check="' + i + '"')}<span class="grow copy-text"><strong>${esc(f.name)}</strong>${f.path ? `<small>${esc(f.path)}</small>` : ""}</span><a class="browser-download" href="${esc(f.url)}" download aria-label="Télécharger ${esc(f.name)}" title="Télécharger ce fichier">⇩</a></div>`).join("");
     syncBrowserChecks();
     $("browser-modal").classList.remove("hidden"); $("browser-modal").setAttribute("aria-hidden", "false");
     syncBrowserChecks();
@@ -758,13 +758,13 @@ function downloadHtml(d) {
   const name = d.files?.[0]?.path?.split("/").pop() || d.gid;
   const total = Number(d.totalLength || 0), done = Number(d.completedLength || 0);
   const percent = total ? Math.max(0, Math.min(100, Math.round(done / total * 100))) : 0;
-  return `<div class="grow"><strong>${esc(name)}</strong><div class="meta">${fmt(done)} / ${fmt(total)} · ${fmt(d.downloadSpeed)}/s · ${esc(statusLabel[d.status] || d.status)}</div>
+  return `<div class="grow copy-text"><strong>${esc(name)}</strong><div class="meta">${fmt(done)} / ${fmt(total)} · ${fmt(d.downloadSpeed)}/s · ${esc(statusLabel[d.status] || d.status)}</div>
     <div class="progress" role="progressbar" aria-valuenow="${percent}" aria-valuemin="0" aria-valuemax="100"><span style="width:${percent}%"></span></div>
-    ${d.errorMessage ? `<div class="error-text">${esc(d.errorMessage)}</div>` : ""}</div><span class="percent">${percent}%</span><div class="actions">${downloadActions(d)}</div>`;
+    ${d.errorMessage ? `<div class="error-text">${esc(d.errorMessage)}</div>` : ""}</div><span class="percent copy-text">${percent}%</span><div class="actions">${downloadActions(d)}</div>`;
 }
 function queueHtml(job) {
   const label = job.state === "processing" ? "Préparation…" : job.state === "error" ? "Erreur" : "En attente de préparation";
-  return `<div class="grow"><strong>${esc(job.filename || "Lien à débrider")}</strong><div class="meta">${esc(visiblePath([job.destination, job.relative_dir].filter(Boolean).join("/")))} · ${label}</div>
+  return `<div class="grow copy-text"><strong>${esc(job.filename || "Lien à débrider")}</strong><div class="meta">${esc(visiblePath([job.destination, job.relative_dir].filter(Boolean).join("/")))} · ${label}</div>
     ${job.error ? `<div class="error-text">${esc(job.error)}</div>` : ""}</div><div class="actions">
     ${job.state === "error" ? `<button class="secondary" data-job="${job.id}" data-queue-action="retry">Réessayer</button>` : ""}
     ${job.state !== "processing" ? `<button class="danger" data-job="${job.id}" data-queue-action="remove">Retirer</button>` : ""}
@@ -780,7 +780,7 @@ function reconcileDownloads(data) {
   for (const item of wanted) {
     let node = existing.get(item.key);
     if (!node) { node = document.createElement("article"); node.className = "download-card"; node.dataset.key = item.key; }
-    if (node._lastHtml !== item.html && !node.dataset.busy && (!state.downloadBusy || !node._lastHtml)) {
+    if (node._lastHtml !== item.html && !node.dataset.busy && !textSelectionIn(node) && (!state.downloadBusy || !node._lastHtml)) {
       node.innerHTML = checkBox("Sélectionner le téléchargement", 'data-download-check="' + esc(item.key) + '"') + item.html;
       node._lastHtml = item.html;
     }
@@ -913,13 +913,13 @@ function explorerRows(entries) {
   return entries.map(entry => {
     const path = esc(entry.path), isDir = entry.type === "directory", label = esc(entry.name);
     return `<article class="explorer-node" data-explorer-node="${path}">
-      <div class="explorer-row" data-explorer-row="${path}">
+      <div class="explorer-row" data-explorer-row="${path}" ${isDir ? `data-select-open="${path}"` : ""}>
         <div class="entry-name">
           ${checkBox("Sélectionner " + entry.name, `data-explorer-check="${path}"`)}
           ${isDir ? `<button class="expand-toggle" data-explorer-expand="${path}" aria-expanded="false" aria-label="Déplier ${label}">›</button>` : '<span class="explorer-indent"></span>'}
-          <span class="entry-icon">${entryIcon(entry)}</span>
-          ${isDir ? `<button class="explorer-name" data-select-open="${path}" title="Double-cliquer pour ouvrir ${label}">${label}</button>` : `<strong title="${label}">${label}</strong>`}
-        </div><span class="entry-size">${isDir ? "—" : fmt(entry.size)}</span><span class="entry-modified">${dateTime(entry.modified)}</span>
+          ${isDir ? `<button class="entry-icon explorer-open" data-explorer-open="${path}" title="Ouvrir ${label}" aria-label="Ouvrir ${label}">📁</button>` : `<span class="entry-icon">${entryIcon(entry)}</span>`}
+          ${isDir ? `<span class="explorer-name copy-text" title="${label}">${label}</span>` : `<strong class="copy-text" title="${label}">${label}</strong>`}
+        </div><span class="entry-size copy-text">${isDir ? "—" : fmt(entry.size)}</span><span class="entry-modified copy-text">${dateTime(entry.modified)}</span>
       </div>
       ${isDir ? '<div class="explorer-children hidden" data-explorer-children></div>' : ""}
     </article>`;
@@ -1086,7 +1086,7 @@ async function locations(scope) {
     if (!alive(scope)) return;
     app.innerHTML = `<section class="location-list">${namedLocations().map(loc => `
       <article class="panel location-row">
-        <div><strong>${esc(loc.label)}</strong> <span class="location-status ${loc.available ? "online" : "offline"}">${loc.available ? "Disponible" : "Hors ligne"}</span>
+        <div class="copy-text"><strong>${esc(loc.label)}</strong> <span class="location-status ${loc.available ? "online" : "offline"}">${loc.available ? "Disponible" : "Hors ligne"}</span>
         <p>${esc(state.locationSources.find(s => s.id === loc.source)?.label || "Dossier local")}${loc.path ? " / " + esc(loc.path) : ""}</p></div>
         <div class="actions"><button class="secondary" data-location-open="${esc(loc.id)}" ${loc.available ? "" : "disabled"}>Explorer</button>
         <button class="secondary" data-location-rename="${esc(loc.id)}">Renommer</button>
@@ -1115,7 +1115,7 @@ async function browseLocal() {
   try {
     const data = await routeApi(scope, "/api/locations/source/" + source + "?path=" + encodeURIComponent(path));
     if (!alive(scope) || $("location-folders") !== target || $("location-path").value.trim() !== path || $("location-source").value !== source) return;
-    target.innerHTML = data.folders.map(name => `<button type="button" class="secondary" data-local-folder="${esc([path, name].filter(Boolean).join("/"))}">📁 ${esc(name)}</button>`).join("") || '<span class="muted">Aucun sous-dossier.</span>';
+    target.innerHTML = data.folders.map(name => `<button type="button" class="secondary copy-label" data-local-folder="${esc([path, name].filter(Boolean).join("/"))}">📁 <span class="copy-text">${esc(name)}</span></button>`).join("") || '<span class="muted">Aucun sous-dossier.</span>';
   } catch (error) { if (alive(scope) && $("location-folders") === target && !abortError(error)) target.textContent = error.message; }
 }
 async function addLocation(form) {
@@ -1235,42 +1235,61 @@ function selectRow(box, options = {}) {
   }
   syncRows();
 }
+const copyTextSelector = ".copy-text,.torrent-name";
+function textSelectionIn(node) {
+  const selection = document.getSelection?.();
+  return selection && !selection.isCollapsed && selection.containsNode(node,true) ? selection : null;
+}
+function rowTextGesture(event, row) {
+  const selection = textSelectionIn(row);
+  const modified = event.shiftKey || event.ctrlKey || event.metaKey;
+  if (modified) {
+    // Ctrl/Maj is a row-selection shortcut, not an incidental text range.
+    if (selection) selection.removeAllRanges();
+    return false;
+  }
+  return !!selection || (event.detail > 1 && !!event.target.closest(copyTextSelector));
+}
+function copyLabelGesture(event, button) {
+  if (!button?.classList.contains("copy-label") || !textSelectionIn(button)) return false;
+  event.preventDefault();
+  return true; // Dragging a folder/storage label must not navigate.
+}
 function handleRowClick(event) {
   const target = event.target;
   const checkbox = target.matches(rowChecks);
   if (checkbox) {
-    // The native click/change pair is retained for ordinary checkbox clicks.
-    // Modified clicks use the same range algorithm as a row click. Cancel
-    // native activation and resync after the browser restores checkbox state.
     if (!event.shiftKey && !event.ctrlKey && !event.metaKey) return false;
     event.preventDefault();
     selectRow(target, {shift:event.shiftKey,ctrl:event.ctrlKey || event.metaKey,checkbox:true});
     setTimeout(syncRows, 0);
     return true;
   }
-  if (target.closest("input, label, a, select, textarea")) return false;
-  const button = target.closest("button");
-  if (button && !button.matches("[data-select-open]")) return false;
-  // The folder chevron alone opens/closes the torrent subtree.
-  if (target.closest(".tree-chevron")) return false;
+  if (target.closest("input, label, a, select, textarea, button, .tree-chevron")) return false;
   const row = target.closest(".explorer-row,.tree-file,summary,.torrent-row,.download-card");
   if (!row) return false;
   const box = row.querySelector(rowChecks);
   if (!box || box.disabled) return false;
-  const name = row.querySelector(".torrent-name");
-  const onName = name && target.closest(".torrent-name");
-  const modified = event.shiftKey || event.ctrlKey || event.metaKey;
-  if (name) {
-    const selection = document.getSelection?.();
-    const selectingText = selection && !selection.isCollapsed && selection.containsNode(name, true);
-    // A drag or a double click on the name is native text selection, not
-    // a checkbox action. Ctrl/Maj clicks retain their row-selection behavior.
-    if (!modified && (selectingText || (onName && event.detail > 1))) return true;
-    if (modified && selectingText) selection.removeAllRanges();
+  const summary = row.matches("summary");
+  if (rowTextGesture(event,row)) {
+    // A native summary click toggles the subtree; a text drag must not.
+    if (summary) event.preventDefault();
+    return true;
   }
-  if (!onName || modified) event.preventDefault();
+  if (summary || !target.closest(copyTextSelector) || event.shiftKey || event.ctrlKey || event.metaKey) event.preventDefault();
   selectRow(box,{shift:event.shiftKey,ctrl:event.ctrlKey || event.metaKey});
   return true;
+}
+function handleRowDoubleClick(event) {
+  if (event.ctrlKey || event.shiftKey || event.metaKey ||
+      event.target.closest("input,button,a,label,select,textarea,.tree-chevron," + copyTextSelector)) return;
+  const summary = event.target.closest("summary");
+  if (summary && !textSelectionIn(summary)) {
+    summary.parentElement.open = !summary.parentElement.open;
+    return;
+  }
+  const row = event.target.closest("[data-select-open]");
+  if (row && !textSelectionIn(row)) storageView(row.dataset.selectOpen);
 }
 function downloadActionFor(item, action) {
   if (!item) return null;
@@ -1366,6 +1385,19 @@ function selectBrowserRow(box, event, checkbox = false) {
   syncBrowserChecks();
 }
 
+function handleBrowserRowClick(event) {
+  if (event.target.closest("a")) { if (state.browserBusy) event.preventDefault(); return; }
+  const row = event.target.closest("[data-browser-row]");
+  const box = row?.querySelector("[data-browser-check]");
+  if (!box || box.disabled) return;
+  const checkbox = event.target === box;
+  const modified = event.shiftKey || event.ctrlKey || event.metaKey;
+  if (checkbox && !modified) return;
+  if (!checkbox && rowTextGesture(event,row)) return;
+  if (checkbox || modified || !event.target.closest(copyTextSelector)) event.preventDefault();
+  selectBrowserRow(box,event,checkbox); setTimeout(syncBrowserChecks,0);
+}
+
 function moveFolderAllowed(path, paths = state.movePaths || []) {
   return isNamedDestination(path) && !paths.some(source => path === source || path.startsWith(source + "/"));
 }
@@ -1414,7 +1446,7 @@ async function browseMove(path) {
     state.moveValid = moveDestinationAllowed(path);
     syncMovePicker();
     $("move-hint").textContent = state.moveValid ? (state.moveMode === "extract" ? "Un dossier par archive sera créé. Les archives originales seront conservées." : "Aucun fichier existant ne sera écrasé.") : "Choisis un autre dossier de destination.";
-    $("move-list").innerHTML = (data.folders || []).map(folder => `<button class="folder-card" data-move-path="${esc(folder.path)}" ${state.movePaths.some(source => folder.path === source || folder.path.startsWith(source+"/")) ? "disabled" : ""}><span>📁</span><strong>${esc(folder.name)}</strong></button>`).join("") || '<div class="empty">Aucun sous-dossier.</div>';
+    $("move-list").innerHTML = (data.folders || []).map(folder => `<button class="folder-card copy-label" data-move-path="${esc(folder.path)}" ${state.movePaths.some(source => folder.path === source || folder.path.startsWith(source+"/")) ? "disabled" : ""}><span>📁</span><strong class="copy-text">${esc(folder.name)}</strong></button>`).join("") || '<div class="empty">Aucun sous-dossier.</div>';
   } catch(error) {
     if (state.moveRequest !== controller || !state.movePaths || abortError(error)) return;
     $("move-list").innerHTML = '<div class="empty error">' + esc(error.message) + '</div>';
@@ -1513,6 +1545,7 @@ app.addEventListener("click", event => {
   if (handleRowClick(event)) return;
   const button = event.target.closest("button");
   if (button && !button.disabled) {
+    if (copyLabelGesture(event,button)) return;
     if (button.dataset.go) return navigate(button.dataset.go);
     if (button.hasAttribute("data-local-folder")) { $("location-path").value = button.dataset.localFolder; return browseLocal(); }
     if (button.dataset.locationOpen || button.dataset.locationRename || button.dataset.locationRemove) return locationAction(button);
@@ -1536,15 +1569,7 @@ app.addEventListener("click", event => {
     if (button.id === "explorer-delete") return deleteSelectedEntries();
   }
 });
-app.addEventListener("dblclick", event => {
-  const summary = event.target.closest("summary");
-  if (summary && !event.target.closest("input,.tree-chevron") && !event.ctrlKey && !event.shiftKey && !event.metaKey) {
-    const details=summary.parentElement; details.open=!details.open; return;
-  }
-  const button = event.target.closest("[data-select-open]");
-  if (!button || button.disabled || event.ctrlKey || event.shiftKey || event.metaKey) return;
-  if (button.dataset.selectOpen !== undefined) storageView(button.dataset.selectOpen);
-});
+app.addEventListener("dblclick", handleRowDoubleClick);
 app.addEventListener("change", event => {
   const box = event.target;
   if (box.id === "download-all") {
@@ -1611,7 +1636,7 @@ $("theme-toggle").onclick = () => {
 $("refresh-view").onclick = () => navigate(state.route, true);
 document.querySelectorAll("[data-route]").forEach(button => button.onclick = () => navigate(button.dataset.route));
 $("folder-modal").addEventListener("click", event => {
-  const button = event.target.closest("[data-picker-path]"); if (button && !button.disabled && !state.submitting) browse(button.dataset.pickerPath);
+  const button = event.target.closest("[data-picker-path]"); if (button && !button.disabled && !state.submitting && !copyLabelGesture(event,button)) browse(button.dataset.pickerPath);
 });
 $("folder-close").onclick = $("folder-close-backdrop").onclick = $("folder-cancel").onclick = closeFolder;
 $("folder-parent").onclick = () => browse(parentPath(state.pickerPath));
@@ -1624,7 +1649,7 @@ $("folder-choose").onclick = submitBatch;
 $("folder-pc").onclick = submitBrowser;
 $("move-modal").addEventListener("click", event => {
   const button = event.target.closest("[data-move-path]");
-  if (button && !button.disabled) browseMove(button.dataset.movePath);
+  if (button && !button.disabled && !copyLabelGesture(event,button)) browseMove(button.dataset.movePath);
 });
 $("move-close").onclick = $("move-backdrop").onclick = $("move-cancel").onclick = closeMovePicker;
 $("move-parent").onclick = () => browseMove(parentPath(state.movePath));
@@ -1644,14 +1669,7 @@ $("browser-files").addEventListener("change", event => {
   box.checked ? state.browserSelection.add(index) : state.browserSelection.delete(index);
   state.browserAnchor=rowKey(box); syncBrowserChecks();
 });
-$("browser-files").addEventListener("click", event => {
-  if (event.target.closest("a")) { if (state.browserBusy) event.preventDefault(); return; }
-  const box=event.target.closest("[data-browser-row]")?.querySelector("[data-browser-check]");
-  if (!box || box.disabled) return;
-  const checkbox=event.target===box;
-  if (checkbox && !event.shiftKey && !event.ctrlKey && !event.metaKey) return;
-  event.preventDefault(); selectBrowserRow(box,event,checkbox); setTimeout(syncBrowserChecks,0);
-});
+$("browser-files").addEventListener("click", handleBrowserRowClick);
 document.addEventListener("keydown", event => {
   if (event.key === "Escape") { if (state.confirmResolve) closeConfirm(false); else if (!$("browser-modal").classList.contains("hidden")) closeBrowser(); else if (state.movePaths) closeMovePicker(); else closeFolder(); }
 });
