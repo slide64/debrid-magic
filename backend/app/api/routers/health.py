@@ -8,7 +8,7 @@ router = APIRouter(prefix="/api", tags=["health"])
 
 @router.get("/health")
 async def health() -> dict:
-    result = {"app": "ok", "version": "0.5.12"}
+    result = {"app": "ok", "version": "0.5.13"}
     try:
         result["alldebrid"] = "ok"
         user = await alldebrid.user()

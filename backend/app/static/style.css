@@ -126,7 +126,7 @@ nav button.active{box-shadow:inset 3px 0 var(--accent)}
 .torrent-row:hover{background:var(--folder-hover)}
 .torrent-name{padding:7px 0;text-align:left;background:none;color:var(--text);border:0;font:inherit;font-weight:700;overflow-wrap:anywhere;line-height:1.45}
 .torrent-name:hover{background:none;color:var(--accent2)}
-.torrent-name:disabled{cursor:default;opacity:1;color:var(--text)}
+
 .expand-toggle{width:30px;height:32px;padding:0;flex:0 0 30px;background:var(--panel2);color:var(--text);font-size:23px;line-height:1}
 .expand-toggle:hover{background:var(--border)}
 .item-symbol{width:30px;flex:0 0 30px;height:30px;display:grid;place-items:center;background:rgba(244,123,63,.11);color:var(--accent);border-radius:8px}
@@ -243,6 +243,8 @@ button.success:hover:not(:disabled) { background:#166534; }
 
 /* Click, Ctrl+click and Shift+click share the checkbox selection model. */
 .torrent-row,.tree-file,.file-folder summary,.explorer-row,.download-card{cursor:default;user-select:none}
+/* Torrent names remain native, selectable text inside a selectable row. */
+.torrent-row .torrent-name{cursor:text;-webkit-user-select:text;user-select:text}
 .row-selected,.explorer-row.selected{background:rgba(22,92,170,.10)}
 :root[data-theme="dark"] .row-selected,:root[data-theme="dark"] .explorer-row.selected{background:rgba(96,165,250,.16)}
 .download-card.row-selected{border-color:var(--blue)}

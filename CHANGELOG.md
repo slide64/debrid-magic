@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.13
+
+- Noms des torrents sélectionnables et copiables en texte, sans perdre la sélection des lignes par clic, Ctrl ou Maj. La flèche reste le contrôle d’ouverture des fichiers.
+
 ## 0.5.12
 
 - Téléchargement groupé sur PC : choix d’un dossier via Chrome/Edge en contexte sécurisé, avec arborescence et nom des torrents, suivi et annulation.

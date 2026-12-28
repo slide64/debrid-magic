@@ -524,3 +524,39 @@ test("HTTP group download launches one ZIP and sends only selected file tokens",
   assert.deepEqual(requests,[{url:"/api/browser-downloads/archive",body:{tokens:["two"]}},{url:"/api/browser-downloads/archive/abcd/status",body:null}]);
   assert.deepEqual(clicks,[{href:"/api/browser-downloads/archive/abcd",download:"Torrent.zip"}]);
 });
+
+test("torrent title is selectable native text, not an interactive button",()=>{
+  const html=evaluate(`torrentRow({info:{id:5,filename:"Titre <test>",statusCode:4},all:false,selected:new Set()})`);
+  assert.match(html,/<span class="torrent-name grow">Titre &lt;test&gt;<\/span>/);
+  assert.match(html,/data-expand="5"/);
+  assert.doesNotMatch(html,/data-select-name/);
+  const css=fs.readFileSync(path.join(__dirname,"../backend/app/static/style.css"),"utf8");
+  assert.match(css,/\.torrent-row \.torrent-name\{[^}]*user-select:text/);
+});
+
+test("dragging or double-clicking torrent text preserves native selection; row selection still works",()=>{
+  const {ctx}=pickerContext([]);
+  const data=JSON.parse(vm.runInContext(`(()=>{
+    const box={dataset:{checkTorrent:"5"}};
+    const name={};
+    const row={querySelector:s=>s===".torrent-name"?name:box};
+    const target={matches:()=>false,closest:s=>s===".torrent-name"?name:s.includes(".torrent-row")?row:null};
+    const calls=[];let prevented=0,cleared=0,hasText=true;
+    document.getSelection=()=>({isCollapsed:!hasText,containsNode:n=>n===name,removeAllRanges:()=>{cleared++;hasText=false;}});
+    selectRow=(box,opts)=>calls.push({shift:!!opts.shift,ctrl:!!opts.ctrl});
+    const click=opts=>handleRowClick({target,detail:1,preventDefault:()=>{prevented++;},...opts});
+    click({}); // drag left a range
+    hasText=false;
+    click({detail:2}); // native double-click word selection
+    const before={calls:calls.length,prevented,cleared};
+    click({}); // ordinary row click
+    hasText=true;
+    click({ctrlKey:true});
+    click({shiftKey:true});
+    return JSON.stringify({before,calls,prevented,cleared});
+  })()`,ctx));
+  assert.deepEqual(data.before,{calls:0,prevented:0,cleared:0});
+  assert.deepEqual(data.calls,[{shift:false,ctrl:false},{shift:false,ctrl:true},{shift:true,ctrl:false}]);
+  assert.equal(data.prevented,2);
+  assert.equal(data.cleared,1);
+});

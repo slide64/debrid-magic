@@ -137,7 +137,7 @@ function torrentRow(rec) {
       ${checkBox("Sélectionner " + name, `data-check-torrent="${id}"`)}
       <button class="expand-toggle" data-expand="${id}" aria-label="Afficher les fichiers de ${esc(name)}" aria-expanded="${rec.open}" ${ready(rec) ? "" : "disabled"}>${rec.open ? "⌄" : "›"}</button>
       <span class="item-symbol">⬡</span>
-      <button class="torrent-name grow" data-select-name="${id}">${esc(name)}</button>
+      <span class="torrent-name grow">${esc(name)}</span>
       <span class="item-size">${fmt(rec.info.size)}</span>
       <span class="badge ${code === 4 ? "ready" : code >= 5 ? "failed" : "active"}">${esc(status)}</span>
     </div>
@@ -1250,14 +1250,25 @@ function handleRowClick(event) {
   }
   if (target.closest("input, label, a, select, textarea")) return false;
   const button = target.closest("button");
-  if (button && !button.matches("[data-select-name],[data-select-open]")) return false;
+  if (button && !button.matches("[data-select-open]")) return false;
   // The folder chevron alone opens/closes the torrent subtree.
   if (target.closest(".tree-chevron")) return false;
   const row = target.closest(".explorer-row,.tree-file,summary,.torrent-row,.download-card");
   if (!row) return false;
   const box = row.querySelector(rowChecks);
   if (!box || box.disabled) return false;
-  event.preventDefault();
+  const name = row.querySelector(".torrent-name");
+  const onName = name && target.closest(".torrent-name");
+  const modified = event.shiftKey || event.ctrlKey || event.metaKey;
+  if (name) {
+    const selection = document.getSelection?.();
+    const selectingText = selection && !selection.isCollapsed && selection.containsNode(name, true);
+    // A drag or a double click on the name is native text selection, not
+    // a checkbox action. Ctrl/Maj clicks retain their row-selection behavior.
+    if (!modified && (selectingText || (onName && event.detail > 1))) return true;
+    if (modified && selectingText) selection.removeAllRanges();
+  }
+  if (!onName || modified) event.preventDefault();
   selectRow(box,{shift:event.shiftKey,ctrl:event.ctrlKey || event.metaKey});
   return true;
 }
@@ -1530,10 +1541,9 @@ app.addEventListener("dblclick", event => {
   if (summary && !event.target.closest("input,.tree-chevron") && !event.ctrlKey && !event.shiftKey && !event.metaKey) {
     const details=summary.parentElement; details.open=!details.open; return;
   }
-  const button = event.target.closest("[data-select-open],[data-select-name]");
+  const button = event.target.closest("[data-select-open]");
   if (!button || button.disabled || event.ctrlKey || event.shiftKey || event.metaKey) return;
   if (button.dataset.selectOpen !== undefined) storageView(button.dataset.selectOpen);
-  else if (button.dataset.selectName !== undefined) toggleTorrent(button.dataset.selectName);
 });
 app.addEventListener("change", event => {
   const box = event.target;
